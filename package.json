@@ -1,12 +1,14 @@
 {
   "name": "kanban-project-manager",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Desktop kanban board for Windows",
   "main": "main.js",
+  "repository": "github:KianLJ/Kanban-Project-Manager",
   "scripts": {
     "start": "electron .",
     "test": "node --test",
-    "dist": "electron-builder --win portable"
+    "dist": "electron-builder --win --publish never",
+    "release": "electron-builder --win --publish always"
   },
   "build": {
     "appId": "local.kanban.projectmanager",
@@ -17,7 +19,13 @@
       "src/**/*"
     ],
     "win": {
-      "target": "portable"
+      "target": "nsis"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "KianLJ",
+      "repo": "Kanban-Project-Manager",
+      "releaseType": "release"
     },
     "directories": {
       "output": "dist"
@@ -30,5 +38,8 @@
   "allowScripts": {
     "electron@39.8.10": true,
     "electron-winstaller@5.4.0": true
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

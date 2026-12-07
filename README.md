@@ -20,10 +20,22 @@ npm start
 npm test
 ```
 
-## Build the .exe
+## Build the installer locally
 
 ```powershell
 npm run dist
 ```
 
-Output: `dist\Kanban Project Manager 0.1.0.exe` (portable, no installer).
+Output: `dist\Kanban Project Manager Setup <version>.exe`.
+
+## Release an update
+
+1. Bump `version` in `package.json` and commit.
+2. Tag and push:
+
+```powershell
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+GitHub Actions builds the installer and publishes a GitHub Release. Installed copies check for updates on launch, download in the background, and install when the app closes.

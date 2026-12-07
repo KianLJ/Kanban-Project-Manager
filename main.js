@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
 
@@ -31,6 +32,10 @@ app.whenReady().then(() => {
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   });
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
+
+  // Checks GitHub Releases, downloads in the background, installs on next quit.
+  // Errors (offline, no release yet) are logged only, so the app still opens.
+  if (app.isPackaged) autoUpdater.checkForUpdatesAndNotify().catch((err) => console.error(err));
 });
 
 app.on('window-all-closed', () => app.quit());
