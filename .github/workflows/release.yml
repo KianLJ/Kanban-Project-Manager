@@ -18,7 +18,11 @@ jobs:
           node-version: 24
       - run: npm ci
       - run: npm test
-      # Uploads to a draft: a published release can block further asset uploads.
+      # Create the draft first: otherwise electron-builder's parallel uploads race
+      # and create two releases for one tag, each with only some of the files.
+      - run: gh release create ${{ github.ref_name }} --draft --title ${{ github.ref_name }} --notes "Release ${{ github.ref_name }}"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm run release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
