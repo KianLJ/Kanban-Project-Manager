@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'">
+  <title>Kanban Project Manager</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside class="sidebar">
+    <h1>Boards</h1>
+    <ul id="board-list"></ul>
+    <button id="add-board" class="ghost">+ New board</button>
+  </aside>
+
+  <main>
+    <header class="board-header">
+      <input id="board-name" aria-label="Board name">
+      <button id="delete-board" class="ghost danger">Delete board</button>
+    </header>
+    <div id="columns" class="columns"></div>
+  </main>
+
+  <dialog id="card-dialog">
+    <form method="dialog" class="card-form">
+      <input id="card-title" aria-label="Card title" placeholder="Title">
+      <label>Description
+        <textarea id="card-desc" rows="5"></textarea>
+      </label>
+      <fieldset>
+        <legend>Labels</legend>
+        <div id="card-labels" class="label-picker"></div>
+      </fieldset>
+      <label>Due date
+        <input id="card-due" type="date">
+      </label>
+      <fieldset>
+        <legend>Checklist <span id="check-progress"></span></legend>
+        <ul id="checklist"></ul>
+        <input id="new-check" placeholder="Add item, press Enter" aria-label="New checklist item">
+      </fieldset>
+      <div class="dialog-actions">
+        <button type="button" id="delete-card" class="ghost danger">Delete card</button>
+        <button value="close" class="primary">Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="store.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
