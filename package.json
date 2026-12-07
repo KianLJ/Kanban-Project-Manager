@@ -1,6 +1,6 @@
 {
   "name": "kanban-project-manager",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Desktop kanban board for Windows",
   "main": "main.js",
   "repository": "github:KianLJ/Kanban-Project-Manager",
@@ -25,7 +25,7 @@
       "provider": "github",
       "owner": "KianLJ",
       "repo": "Kanban-Project-Manager",
-      "releaseType": "release"
+      "releaseType": "draft"
     },
     "directories": {
       "output": "dist"
