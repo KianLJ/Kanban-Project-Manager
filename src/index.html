@@ -17,9 +17,11 @@
   <main>
     <header class="board-header">
       <input id="board-name" aria-label="Board name">
+      <button id="edit-labels" class="ghost">Labels</button>
       <button id="delete-board" class="ghost danger">Delete board</button>
     </header>
-    <div id="columns" class="columns"></div>
+    <div id="rows" class="rows"></div>
+    <div id="bulk-bar" class="bulk-bar" hidden></div>
   </main>
 
   <dialog id="card-dialog">
@@ -28,6 +30,10 @@
       <label>Description
         <textarea id="card-desc" rows="5"></textarea>
       </label>
+      <fieldset>
+        <legend>Importance</legend>
+        <div id="card-importance" class="segmented"></div>
+      </fieldset>
       <fieldset>
         <legend>Labels</legend>
         <div id="card-labels" class="label-picker"></div>
@@ -42,6 +48,19 @@
       </fieldset>
       <div class="dialog-actions">
         <button type="button" id="delete-card" class="ghost danger">Delete card</button>
+        <button value="close" class="primary">Done</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="labels-dialog">
+    <form method="dialog" class="card-form">
+      <h2>Labels</h2>
+      <p class="hint">Drag to reorder. Cards show labels in this order.</p>
+      <ul id="label-list" class="label-list"></ul>
+      <button type="button" id="add-label" class="ghost">+ Add label</button>
+      <div class="dialog-actions">
+        <span></span>
         <button value="close" class="primary">Done</button>
       </div>
     </form>
