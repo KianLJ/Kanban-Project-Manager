@@ -260,4 +260,5 @@ function bindBoards() {
   bindBoards();
   bindDialog();
   render();
+  $('version').textContent = 'v' + (await window.storage.version());
 })();

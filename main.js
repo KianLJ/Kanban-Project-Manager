@@ -16,6 +16,8 @@ ipcMain.handle('load', () => {
   }
 });
 
+ipcMain.handle('version', () => app.getVersion());
+
 ipcMain.handle('save', (_e, data) => {
   // Write to a temp file then rename, so a crash mid-write cannot truncate data.json.
   const tmp = dataFile() + '.tmp';
