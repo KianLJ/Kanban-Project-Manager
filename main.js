@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, dialog } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
@@ -35,6 +35,29 @@ ipcMain.handle('set-theme', (_e, mode) => {
   nativeTheme.themeSource = ['light', 'dark'].includes(mode) ? mode : 'system';
 });
 
+const jsonFilter = [{ name: 'Kanban export', extensions: ['json'] }];
+
+// Returns the saved path, or null if the user cancelled.
+ipcMain.handle('export-file', async (e, text, defaultName) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: path.join(app.getPath('documents'), defaultName),
+    filters: jsonFilter,
+  });
+  if (canceled || !filePath) return null;
+  fs.writeFileSync(filePath, text);
+  return filePath;
+});
+
+// Returns the file's text, or null if the user cancelled. The renderer validates it.
+ipcMain.handle('import-file', async (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  const { canceled, filePaths } = await dialog.showOpenDialog(win, { filters: jsonFilter, properties: ['openFile'] });
+  if (canceled || !filePaths.length) return null;
+  if (fs.statSync(filePaths[0]).size > 50 * 1024 * 1024) throw new Error('That file is over 50 MB, too large to be a Kanban export.');
+  return fs.readFileSync(filePaths[0], 'utf8');
+});
+
 ipcMain.handle('focus', (e) => {
   const win = BrowserWindow.fromWebContents(e.sender);
   if (win.isMinimized()) win.restore();
@@ -52,6 +75,8 @@ app.whenReady().then(() => {
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#17181a' : '#f7f6f3',
     titleBarStyle: 'hidden',
     titleBarOverlay: overlay(),
+    // The installed app takes its icon from the exe; this covers `npm start`.
+    icon: app.isPackaged ? undefined : path.join(__dirname, 'build', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   });
   win.loadFile(path.join(__dirname, 'src', 'index.html'));

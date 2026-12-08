@@ -6,4 +6,6 @@ contextBridge.exposeInMainWorld('storage', {
   version: () => ipcRenderer.invoke('version'),
   setTheme: (mode) => ipcRenderer.invoke('set-theme', mode),
   focus: () => ipcRenderer.invoke('focus'),
+  exportFile: (text, defaultName) => ipcRenderer.invoke('export-file', text, defaultName),
+  importFile: () => ipcRenderer.invoke('import-file'),
 });

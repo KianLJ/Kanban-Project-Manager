@@ -25,11 +25,17 @@
     <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.75"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></symbol>
     <symbol id="i-moon" viewBox="0 0 16 16"><path d="M12.8 10.2A5.25 5.25 0 0 1 5.8 3.2a5.25 5.25 0 1 0 7 7z"/></symbol>
     <symbol id="i-system" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="8" rx="1.25"/><path d="M6 13.5h4M8 11v2.5"/></symbol>
+    <symbol id="i-back" viewBox="0 0 16 16"><path d="M9.5 3.5 5 8l4.5 4.5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></symbol>
+    <symbol id="i-template" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke-dasharray="2 1.6"/><path d="M5.5 6h5M5.5 9h3"/></symbol>
     <symbol id="i-select" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path class="tick" d="m5.6 8.1 1.7 1.7 3.1-3.4"/></symbol>
   </svg>
 
   <aside class="sidebar">
     <div class="brand drag">Kanban</div>
+    <button id="today-btn" class="today-btn" type="button">
+      <svg class="icon" aria-hidden="true"><use href="#i-cal"/></svg><span class="name">Today</span><span id="today-count" class="n"></span>
+    </button>
     <nav aria-labelledby="boards-heading">
       <h2 id="boards-heading" class="sidebar-heading">Boards</h2>
       <ul id="board-list" class="board-list"></ul>
@@ -48,7 +54,11 @@
 
   <main>
     <header class="board-header drag">
+      <button id="back-btn" class="btn-quiet back-btn no-drag" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#i-back"/></svg>Back to board
+      </button>
       <h1 class="board-title"><input id="board-name" class="no-drag" aria-label="Board name" spellcheck="false"></h1>
+      <h1 id="view-title" class="view-title"></h1>
       <div class="toolbar no-drag">
         <label class="search">
           <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
@@ -122,6 +132,12 @@
           <label class="field-label" for="card-list">List</label>
           <select id="card-list"></select>
         </div>
+        <button id="duplicate-card" type="button" class="btn-quiet side-action">
+          <svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg>Duplicate card
+        </button>
+        <button id="save-template" type="button" class="btn-quiet side-action">
+          <svg class="icon" aria-hidden="true"><use href="#i-template"/></svg>Save as template
+        </button>
         <button id="archive-card" type="button" class="btn-quiet side-action">
           <svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>Archive card
         </button>
@@ -160,10 +176,13 @@
       <dt><kbd>Alt</kbd> + arrows</dt><dd>Move the focused card</dd>
       <dt><kbd>Enter</kbd></dt><dd>Open the focused card</dd>
       <dt><kbd>Space</kbd> or <kbd>Ctrl</kbd> + click</dt><dd>Select cards to edit together</dd>
+      <dt><kbd>Shift</kbd> + click</dt><dd>Select a range of cards in a list</dd>
+      <dt><kbd>Ctrl</kbd> + <kbd>A</kbd></dt><dd>Select every card on the board</dd>
+      <dt>Right-click or <kbd>Shift</kbd> + <kbd>F10</kbd></dt><dd>Options for a card, list, or board</dd>
       <dt><kbd>Delete</kbd></dt><dd>Archive the focused or selected cards</dd>
       <dt><kbd>Ctrl</kbd> + <kbd>Z</kbd></dt><dd>Undo</dd>
       <dt><kbd>Ctrl</kbd> + <kbd>Y</kbd></dt><dd>Redo</dd>
-      <dt><kbd>Esc</kbd></dt><dd>Clear selection, search, or close</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Clear selection, search, close, or go back to the board</dd>
       <dt><kbd>?</kbd></dt><dd>Show this list</dd>
     </dl>
   </dialog>
@@ -179,5 +198,7 @@
 
   <script src="store.js"></script>
   <script src="app.js"></script>
+  <script src="menus.js"></script>
+  <script src="views.js"></script>
 </body>
 </html>

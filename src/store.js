@@ -9,16 +9,22 @@ const IMPORTANCE = ['None', 'Low', 'Medium', 'High', 'Critical'];
 const newLabel = (name, color) => ({ id: uid(), name, color });
 
 function newBoard(name) {
+  const columns = ['To Do', 'Doing', 'Done'].map((n) => newColumn(n));
+  columns[2].done = true;
   return {
     id: uid(),
     name,
+    desc: '',
+    createdAt: new Date().toLocaleDateString('en-CA'),
     labels: PALETTE.slice(0, 6).map((c) => newLabel('', c)),
-    columns: ['To Do', 'Doing', 'Done'].map((n) => newColumn(n)),
+    templates: [],
+    columns,
   };
 }
 
+// wipLimit: 0 = no limit. done: cards here count as finished (not overdue, not in Today).
 function newColumn(name, row = 0) {
-  return { id: uid(), name, color: '', row, cards: [] };
+  return { id: uid(), name, color: '', row, wipLimit: 0, done: false, cards: [] };
 }
 
 function newCard(title) {
@@ -46,9 +52,13 @@ function migrate(state) {
         }
       }
     }
+    board.desc ??= '';
+    board.templates ??= [];
     for (const col of board.columns) {
       col.color ??= '';
       col.row ??= 0;
+      col.wipLimit ??= 0;
+      col.done ??= /^done$/i.test(col.name.trim());
       for (const card of col.cards) {
         card.importance ??= 0;
         card.archived ??= false;
@@ -179,26 +189,172 @@ function createHistory(limit = 100) {
   };
 }
 
-// Count non-archived cards due today or overdue, across all boards.
+// Open (not archived) cards in lists that are not marked done, with their board and list.
+function* openCards(boards) {
+  for (const board of boards) {
+    for (const col of board.columns) {
+      if (col.done) continue;
+      for (const card of col.cards) if (!card.archived) yield { board, col, card };
+    }
+  }
+}
+
+// Count cards due today or overdue, across all boards. Done lists and archived cards are skipped.
 function dueSummary(boards, today) {
   let overdue = 0;
   let dueToday = 0;
-  for (const b of boards) {
-    for (const col of b.columns) {
-      for (const c of col.cards) {
-        if (c.archived) continue;
-        if (isOverdue(c.due, today)) overdue++;
-        else if (c.due === today) dueToday++;
-      }
-    }
+  for (const { card } of openCards(boards)) {
+    if (isOverdue(card.due, today)) overdue++;
+    else if (card.due === today) dueToday++;
   }
   return { overdue, dueToday };
+}
+
+// Buckets for the Today view. Each card lands in the first bucket it fits.
+function todayItems(boards, today) {
+  const out = { overdue: [], today: [], week: [], important: [] };
+  const weekEnd = addDays(today, 7);
+  for (const item of openCards(boards)) {
+    const { due, importance } = item.card;
+    if (isOverdue(due, today)) out.overdue.push(item);
+    else if (due === today) out.today.push(item);
+    else if (due && due <= weekEnd) out.week.push(item);
+    else if (importance >= 3) out.important.push(item);
+  }
+  const byDue = (a, b) => a.card.due.localeCompare(b.card.due) || b.card.importance - a.card.importance;
+  out.overdue.sort(byDue);
+  out.week.sort(byDue);
+  for (const k of ['today', 'important']) out[k].sort((a, b) => b.card.importance - a.card.importance);
+  return out;
+}
+
+// Reorder a list's cards once. 'importance' (high first, then due), 'due' (soonest first, no date last), 'title'.
+function sortCards(col, key) {
+  const dueCmp = (a, b) => (a.due ? (b.due ? a.due.localeCompare(b.due) : -1) : (b.due ? 1 : 0));
+  const cmp = {
+    importance: (a, b) => b.importance - a.importance || dueCmp(a, b),
+    due: (a, b) => dueCmp(a, b) || b.importance - a.importance,
+    title: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' }),
+  }[key];
+  col.cards.sort(cmp);
+}
+
+const openCount = (col) => col.cards.filter((c) => !c.archived).length;
+
+// '' under the limit (or no limit), 'full' at it, 'over' past it.
+function wipState(col) {
+  if (!col.wipLimit) return '';
+  const n = openCount(col);
+  return n > col.wipLimit ? 'over' : n === col.wipLimit ? 'full' : '';
+}
+
+function copyCard(card) {
+  return { ...card, id: uid(), labels: [...card.labels], checklist: card.checklist.map((i) => ({ ...i })), archived: false };
+}
+
+function templateFromCard(card, name) {
+  return {
+    id: uid(),
+    name,
+    title: card.title,
+    desc: card.desc,
+    labels: [...card.labels],
+    importance: card.importance,
+    checklist: card.checklist.map((i) => ({ text: i.text, done: false })),
+  };
+}
+
+function cardFromTemplate(t) {
+  return { ...newCard(t.title), desc: t.desc, labels: [...t.labels], importance: t.importance,
+    checklist: t.checklist.map((i) => ({ text: i.text, done: false })) };
+}
+
+// Deep copy with fresh ids everywhere, so the copy never collides with the original.
+function cloneBoard(board, name = board.name) {
+  const b = JSON.parse(JSON.stringify(board));
+  const labelIds = {};
+  for (const l of b.labels) { labelIds[l.id] = uid(); l.id = labelIds[l.id]; }
+  const remap = (ids) => ids.map((id) => labelIds[id]).filter(Boolean);
+  b.id = uid();
+  b.name = name;
+  for (const col of b.columns) {
+    col.id = uid();
+    for (const c of col.cards) { c.id = uid(); c.labels = remap(c.labels); }
+  }
+  for (const t of b.templates) { t.id = uid(); t.labels = remap(t.labels); }
+  return b;
+}
+
+/* ---------- Import and export ---------- */
+
+const exportBoards = (boards) =>
+  JSON.stringify({ kanbanExport: 1, exportedAt: new Date().toISOString(), boards }, null, 2);
+
+const str = (v, max = 10000) => (typeof v === 'string' ? v.slice(0, max) : '');
+const hexColor = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v : '');
+const isoDate = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+const int = (v, min, max) => (Number.isInteger(v) ? Math.min(max, Math.max(min, v)) : min);
+const arr = (v) => (Array.isArray(v) ? v : []);
+const checklist = (v) => arr(v).filter((i) => i && typeof i.text === 'string').map((i) => ({ text: str(i.text, 500), done: i.done === true }));
+
+// Rebuild one imported board from untrusted JSON: keep only known fields with the right types.
+function sanitizeBoard(raw) {
+  const labels = arr(raw.labels).filter((l) => l && typeof l.id === 'string')
+    .map((l) => ({ id: l.id, name: str(l.name, 100), color: hexColor(l.color) || PALETTE[7] }));
+  const labelIds = new Set(labels.map((l) => l.id));
+  // Exports from v0.1/v0.2 hold colors on cards instead of label ids; migrate() converts those.
+  const legacy = !Array.isArray(raw.labels);
+  const cardLabels = (v) => arr(v).filter((x) => typeof x === 'string' && (legacy || labelIds.has(x)));
+  const board = {
+    id: uid(),
+    name: str(raw.name, 200) || 'Imported board',
+    desc: str(raw.desc),
+    createdAt: isoDate(raw.createdAt),
+    templates: arr(raw.templates).filter((t) => t && typeof t.title === 'string').map((t) => ({
+      id: uid(), name: str(t.name, 200) || str(t.title, 200), title: str(t.title, 500), desc: str(t.desc),
+      labels: cardLabels(t.labels), importance: int(t.importance, 0, 4), checklist: checklist(t.checklist),
+    })),
+    columns: arr(raw.columns).filter((c) => c && typeof c.name === 'string').map((c) => ({
+      id: uid(),
+      name: str(c.name, 200),
+      color: hexColor(c.color),
+      row: int(c.row, 0, 1000),
+      wipLimit: int(c.wipLimit, 0, 999),
+      done: typeof c.done === 'boolean' ? c.done : /^done$/i.test(c.name.trim()),
+      cards: arr(c.cards).filter((k) => k && typeof k.title === 'string').map((k) => ({
+        id: uid(), title: str(k.title, 500), desc: str(k.desc), labels: cardLabels(k.labels),
+        importance: int(k.importance, 0, 4), due: isoDate(k.due), checklist: checklist(k.checklist), archived: k.archived === true,
+      })),
+    })),
+  };
+  if (!legacy) board.labels = labels;
+  return board;
+}
+
+// Returns boards ready to add (fresh ids), or throws an Error with a message for the user.
+function parseImport(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('This file is not a Kanban export: it is not valid JSON.');
+  }
+  // Accepts an export file, a copy of data.json, or a single board.
+  const raw = Array.isArray(data?.boards) ? data.boards : data && Array.isArray(data.columns) ? [data] : null;
+  if (!raw || !raw.length || !raw.every((b) => b && Array.isArray(b.columns))) {
+    throw new Error('This file does not contain any Kanban boards.');
+  }
+  const boards = raw.map(sanitizeBoard);
+  migrate({ boards });
+  for (const b of boards) compactRows(b);
+  return boards.map((b) => cloneBoard(b));
 }
 
 if (typeof module !== 'undefined') {
   module.exports = {
     PALETTE, IMPORTANCE, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard,
     rowsOf, moveColumn, compactRows, toggleLabelOnCards, moveItem, isOverdue, addDays, dueStatus,
-    emptyFilter, filterCount, matchesFilter, createHistory, dueSummary,
+    emptyFilter, filterCount, matchesFilter, createHistory, dueSummary, todayItems, sortCards, openCount,
+    wipState, copyCard, templateFromCard, cardFromTemplate, cloneBoard, exportBoards, parseImport,
   };
 }

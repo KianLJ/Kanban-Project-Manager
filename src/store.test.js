@@ -3,7 +3,106 @@ const assert = require('node:assert');
 const {
   newBoard, newCard, newColumn, moveCard, isOverdue, migrate, rowsOf, moveColumn, toggleLabelOnCards, moveItem,
   dueStatus, emptyFilter, filterCount, matchesFilter, createHistory, dueSummary,
+  todayItems, sortCards, wipState, copyCard, templateFromCard, cardFromTemplate, cloneBoard, exportBoards, parseImport,
 } = require('./store.js');
+
+const card = (title, extra = {}) => ({ ...newCard(title), ...extra });
+
+test('new boards mark Done as a done list; migrate guesses it for old boards', () => {
+  assert.deepStrictEqual(newBoard('t').columns.map((c) => c.done), [false, false, true]);
+  const s = migrate({ boards: [{ id: 'b', name: 'B', labels: [], columns: [{ id: 'c', name: ' done ', cards: [] }, { id: 'd', name: 'Doing', cards: [] }] }] });
+  assert.deepStrictEqual(s.boards[0].columns.map((c) => [c.done, c.wipLimit]), [[true, 0], [false, 0]]);
+  assert.deepStrictEqual(s.boards[0].templates, []);
+});
+
+test('dueSummary and todayItems skip done lists and archived cards', () => {
+  const t = '2026-03-02';
+  const b = newBoard('t');
+  const [todo, , done] = b.columns;
+  todo.cards.push(
+    card('late', { due: '2026-03-01' }), card('now', { due: t, importance: 1 }), card('now hi', { due: t, importance: 4 }),
+    card('soon', { due: '2026-03-06' }), card('later hi', { due: '2026-04-01', importance: 3 }), card('meh', { importance: 2 }),
+    card('gone', { due: '2026-03-01', archived: true })
+  );
+  done.cards.push(card('finished late', { due: '2026-02-01' }));
+  assert.deepStrictEqual(dueSummary([b], t), { overdue: 1, dueToday: 2 });
+  const titles = (list) => list.map((i) => i.card.title);
+  const out = todayItems([b], t);
+  assert.deepStrictEqual(titles(out.overdue), ['late']);
+  assert.deepStrictEqual(titles(out.today), ['now hi', 'now']);
+  assert.deepStrictEqual(titles(out.week), ['soon']);
+  assert.deepStrictEqual(titles(out.important), ['later hi']);
+});
+
+test('sortCards by importance, due and title', () => {
+  const col = { cards: [card('b', { importance: 1, due: '2026-05-01' }), card('a10', { importance: 3 }), card('a9', { due: '2026-01-01' }), card('C', { importance: 3, due: '2026-02-01' })] };
+  sortCards(col, 'importance');
+  assert.deepStrictEqual(col.cards.map((c) => c.title), ['C', 'a10', 'b', 'a9']);
+  sortCards(col, 'due');
+  assert.deepStrictEqual(col.cards.map((c) => c.title), ['a9', 'C', 'b', 'a10']);
+  sortCards(col, 'title');
+  assert.deepStrictEqual(col.cards.map((c) => c.title), ['a9', 'a10', 'b', 'C']);
+});
+
+test('wipState counts only open cards', () => {
+  const col = { wipLimit: 2, cards: [card('a'), card('b', { archived: true })] };
+  assert.strictEqual(wipState(col), '');
+  col.cards.push(card('c'));
+  assert.strictEqual(wipState(col), 'full');
+  col.cards.push(card('d'));
+  assert.strictEqual(wipState(col), 'over');
+  assert.strictEqual(wipState({ wipLimit: 0, cards: col.cards }), '');
+});
+
+test('copyCard and templates do not share arrays', () => {
+  const c = card('x', { labels: ['L'], importance: 2, checklist: [{ text: 'a', done: true }] });
+  const copy = copyCard(c);
+  copy.checklist[0].done = false;
+  copy.labels.push('M');
+  assert.notStrictEqual(copy.id, c.id);
+  assert.deepStrictEqual([c.checklist[0].done, c.labels], [true, ['L']]);
+  const t = templateFromCard(c, 'Tpl');
+  const made = cardFromTemplate(t);
+  assert.deepStrictEqual([made.title, made.importance, made.labels, made.checklist], ['x', 2, ['L'], [{ text: 'a', done: false }]]);
+});
+
+test('cloneBoard gives fresh ids and remaps labels', () => {
+  const b = newBoard('t');
+  b.columns[0].cards.push(card('x', { labels: [b.labels[1].id] }));
+  const c = cloneBoard(b, 'Copy');
+  assert.strictEqual(c.name, 'Copy');
+  assert.notStrictEqual(c.id, b.id);
+  assert.notStrictEqual(c.columns[0].cards[0].id, b.columns[0].cards[0].id);
+  assert.strictEqual(c.columns[0].cards[0].labels[0], c.labels[1].id);
+});
+
+test('parseImport round-trips an export and rejects bad files', () => {
+  const b = newBoard('Mine');
+  b.columns[0].cards.push(card('x', { labels: [b.labels[0].id], due: '2026-03-01', importance: 9 }));
+  const [imported] = parseImport(exportBoards([b]));
+  assert.strictEqual(imported.name, 'Mine');
+  assert.notStrictEqual(imported.id, b.id);
+  const k = imported.columns[0].cards[0];
+  assert.deepStrictEqual([k.title, k.due, k.importance, k.labels[0] === imported.labels[0].id], ['x', '2026-03-01', 4, true]);
+
+  assert.throws(() => parseImport('not json'), /not valid JSON/);
+  assert.throws(() => parseImport('{"hello":1}'), /does not contain/);
+  // Hostile values are dropped or coerced.
+  const [bad] = parseImport(JSON.stringify({ name: 7, labels: [{ id: 'l', color: 'red;}' }], columns: [
+    { name: 'A', color: 'url(x)', cards: [{ title: 'ok', desc: 5, labels: ['nope', 'l'], due: 'tomorrow', checklist: 'x' }, { title: 3 }] },
+  ] }));
+  const bc = bad.columns[0];
+  assert.deepStrictEqual([bad.name, bc.color, bc.cards.length, bc.cards[0].desc, bc.cards[0].due, bc.cards[0].checklist, bc.cards[0].labels.length],
+    ['Imported board', '', 1, '', '', [], 1]);
+  assert.match(bad.labels[0].color, /^#[0-9a-f]{6}$/i);
+});
+
+test('parseImport accepts old v0.2 data with color labels', () => {
+  const [b] = parseImport(JSON.stringify({ boards: [{ id: 'b', name: 'Old', columns: [{ id: 'c', name: 'Done', cards: [{ id: 'k', title: 't', labels: ['#e5534b'] }] }] }] }));
+  const k = b.columns[0].cards[0];
+  assert.strictEqual(b.labels.find((l) => l.id === k.labels[0]).color, '#e5534b');
+  assert.strictEqual(b.columns[0].done, true);
+});
 
 test('dueStatus', () => {
   assert.strictEqual(dueStatus('2026-03-01', '2026-03-02'), 'overdue');

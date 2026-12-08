@@ -9,7 +9,13 @@ Desktop kanban board for Windows, built with Electron.
 - Add cards inline: type, press Enter, keep typing the next one
 - Search and filter by text, label, importance and due date
 - Undo and redo (Ctrl+Z / Ctrl+Y); cards are archived, not deleted, and can be restored
-- Ctrl+click or Space selects cards for bulk labels, importance, move and archive
+- Select many cards (Ctrl+click, Shift+click for a range, Ctrl+A, or Space) and change labels, importance, due date or list together, or archive them
+- Right-click a card, list or board for its options (Shift+F10 from the keyboard)
+- Today view: overdue, due today, due this week and high-importance cards from every board
+- Per list: sort by importance, due date or title; set a card limit; mark it as a done list (its cards are never overdue)
+- Card templates: save any card as a template, start new cards from it
+- Board settings page: details, real stats, lists, labels, templates, export and import
+- Export a board or all boards to JSON and import them back (imports add boards, never replace)
 - Keyboard shortcuts: press `?` in the app for the list
 - A daily Windows notification when cards are due today or overdue
 - Light and dark themes, following Windows by default

@@ -1,18 +1,22 @@
 /* global PALETTE, IMPORTANCE, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard, rowsOf,
    moveColumn, compactRows, toggleLabelOnCards, moveItem, dueStatus, emptyFilter, filterCount, matchesFilter,
-   createHistory, dueSummary */
+   createHistory, dueSummary, sortCards, openCount, wipState, cardFromTemplate, templateFromCard, copyCard,
+   openCardMenu, openBoardMenu, renderToday, renderSettings, dueQuickPicker */
 
 /* ---------- State ---------- */
 
 let state;
+let view = 'board'; // 'board' | 'today' | 'settings'
 let filter = emptyFilter();
-const selected = new Set(); // card ids picked with Ctrl+click, Space or the round select button
+const selected = new Set(); // card ids picked with Ctrl+click, Shift+click, Space or the round select button
+let selectAnchor = null; // last card clicked, for Shift+click ranges
 const history = createHistory(100);
 let lastSnapshot = '';
 let lastCommitAt = 0;
 let composerFor = null; // list id with the inline "add card" box open
 let addingListRow = null; // row index with the inline "add list" box open
 let openCardId = null;
+let cardBoardId = null; // board of the open card; differs from the active board when opened from Today
 
 const CARD_TYPE = 'application/x-card';
 const COLUMN_TYPE = 'application/x-column';
@@ -111,7 +115,9 @@ let toastTimer;
 function toast(message, { action, error = false } = {}) {
   const t = $('toast');
   clearTimeout(toastTimer);
-  t.className = 'toast' + (error ? ' error' : '') + (selected.size ? ' lift' : '');
+  t.className = 'toast' + (error ? ' error' : '');
+  // Sit above the bulk bar when it is showing (it can wrap to two lines in a narrow window).
+  t.style.bottom = $('bulk-bar').hidden ? '' : $('bulk-bar').offsetHeight + 32 + 'px';
   t.replaceChildren(el('span', { textContent: message }));
   if (action) t.append(el('button', { type: 'button', textContent: action.label, onclick: () => { t.hidden = true; action.run(); } }));
   t.hidden = false;
@@ -136,25 +142,29 @@ function confirmDialog({ title, body, confirmText }) {
 }
 
 let popoverClose = null;
+// anchor: an element (menu opens below it) or { x, y, returnFocus } for a right-click menu at the pointer.
 function openPopover(anchor, content, cls = '') {
   closePopover();
-  const pop = el('div', { className: 'popover ' + cls }, content);
+  const isEl = anchor instanceof Element;
+  const focusBack = isEl ? anchor : anchor.returnFocus;
+  const pop = el('div', { className: 'popover ' + cls, role: isEl ? null : 'menu' }, content);
   // Inside an open <dialog> only the top layer is clickable, so attach there.
-  (anchor.closest('dialog') || document.body).append(pop);
-  const r = anchor.getBoundingClientRect();
+  ((isEl && anchor.closest('dialog')) || document.querySelector('dialog[open]') || document.body).append(pop);
+  const r = isEl ? anchor.getBoundingClientRect() : { left: anchor.x, top: anchor.y, bottom: anchor.y };
   const left = Math.min(r.left, window.innerWidth - pop.offsetWidth - 12);
   const below = r.bottom + 6 + pop.offsetHeight < window.innerHeight;
   pop.style.left = Math.max(8, left) + 'px';
-  pop.style.top = (below ? r.bottom + 6 : r.top - pop.offsetHeight - 6) + 'px';
-  anchor.setAttribute('aria-expanded', 'true');
+  pop.style.top = Math.max(8, below ? r.bottom + (isEl ? 6 : 2) : r.top - pop.offsetHeight - 6) + 'px';
+  if (isEl) anchor.setAttribute('aria-expanded', 'true');
 
-  const onDown = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) closePopover(); };
-  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePopover(); anchor.focus(); } };
+  const onDown = (e) => { if (!pop.contains(e.target) && !(isEl && anchor.contains(e.target))) closePopover(); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePopover(); focusBack?.focus(); } };
   setTimeout(() => document.addEventListener('mousedown', onDown));
   document.addEventListener('keydown', onKey, true);
+  window.addEventListener('blur', closePopover, { once: true });
   popoverClose = () => {
     pop.remove();
-    anchor.setAttribute('aria-expanded', 'false');
+    if (isEl) anchor.setAttribute('aria-expanded', 'false');
     document.removeEventListener('mousedown', onDown);
     document.removeEventListener('keydown', onKey, true);
     popoverClose = null;
@@ -162,6 +172,13 @@ function openPopover(anchor, content, cls = '') {
   pop.querySelector('button, input')?.focus();
   return pop;
 }
+
+// Point for a right-click menu; keyboard (Shift+F10 / Menu key) opens it at the element instead.
+const menuPoint = (e, elm) => {
+  if (e.clientX || e.clientY) return { x: e.clientX, y: e.clientY, returnFocus: elm };
+  const r = elm.getBoundingClientRect();
+  return { x: r.left + 12, y: r.top + 12, returnFocus: elm };
+};
 const closePopover = () => popoverClose?.();
 
 function swatchRow(current, allowNone, onPick) {
@@ -187,12 +204,17 @@ function render() {
   const composerFocused = document.activeElement?.closest?.('.composer') != null;
 
   for (const id of selected) if (!findCard(board(), id) || findCard(board(), id).card.archived) selected.delete(id);
+  if (view !== 'board') selected.clear();
   document.body.classList.toggle('selecting', selected.size > 0);
+  document.body.dataset.view = view;
 
   renderSidebar();
   if (document.activeElement !== $('board-name')) $('board-name').value = board().name;
+  $('view-title').textContent = view === 'today' ? 'Today' : 'Board settings';
   renderFilterState();
-  renderRows();
+  if (view === 'today') renderToday();
+  else if (view === 'settings') renderSettings();
+  else renderRows();
   renderBulkBar();
 
   if (focusedCard) document.querySelector(`.card[data-id="${focusedCard}"] .card-open`)?.focus();
@@ -208,14 +230,24 @@ function openComposer(colId) {
 }
 
 function renderSidebar() {
-  $('board-list').replaceChildren(...state.boards.map((b) =>
-    el('li', {}, el('button', {
+  const { overdue, dueToday } = dueSummary(state.boards, today());
+  const urgent = overdue + dueToday;
+  $('today-btn').ariaCurrent = view === 'today' ? 'page' : null;
+  $('today-count').textContent = urgent || '';
+  $('today-count').className = 'n' + (overdue ? ' urgent' : '');
+  $('today-count').title = urgent ? `${plural(dueToday, 'card')} due today, ${overdue} overdue` : '';
+
+  $('board-list').replaceChildren(...state.boards.map((b) => {
+    const btn = el('button', {
       type: 'button',
-      ariaCurrent: b.id === state.activeId ? 'page' : null,
+      ariaCurrent: view !== 'today' && b.id === state.activeId ? 'page' : null,
+      title: 'Right-click for board options',
       onclick: () => switchBoard(b.id),
+      oncontextmenu: (e) => { e.preventDefault(); openBoardMenu(menuPoint(e, btn), b.id); },
     }, el('span', { className: 'name', textContent: b.name || 'Untitled board' }),
-    el('span', { className: 'n', textContent: activeCards(b).length, ariaLabel: `${plural(activeCards(b).length, 'card')}` })))
-  ));
+    el('span', { className: 'n', textContent: activeCards(b).length, ariaLabel: `${plural(activeCards(b).length, 'card')}` }));
+    return el('li', {}, btn);
+  }));
 
   const modes = [['system', 'Auto', 'system'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']];
   $('theme-switch').replaceChildren(...modes.map(([mode, name, ic]) => el('button', {
@@ -226,7 +258,9 @@ function renderSidebar() {
   }, icon(ic), name)));
 }
 
-function switchBoard(id) {
+function switchBoard(id, nextView = 'board') {
+  closePopover();
+  view = nextView;
   state.activeId = id;
   selected.clear();
   filter = emptyFilter();
@@ -252,8 +286,8 @@ function renderFilterState() {
   $('filter-btn').ariaLabel = n ? `Filter, ${n} active` : 'Filter';
 
   const summary = $('filter-summary');
-  summary.hidden = !n;
-  if (!n) return;
+  summary.hidden = !n || view !== 'board';
+  if (summary.hidden) return;
   const all = activeCards();
   const shown = all.filter((c) => matchesFilter(c, filter, today())).length;
   summary.replaceChildren(
@@ -315,6 +349,15 @@ function renderColumn(col) {
     onclick: () => openListMenu(menuBtn, col),
   }, icon('more'));
 
+  const wip = wipState(col);
+  let countText = filtered ? `${visible.length} of ${total}` : String(total);
+  if (col.wipLimit) countText = `${filtered ? visible.length + ' of ' : ''}${total}/${col.wipLimit}`;
+  const count = el('span', {
+    className: 'col-count' + (wip ? ' wip-' + wip : ''),
+    textContent: countText,
+    title: col.wipLimit ? `Limit: ${plural(col.wipLimit, 'card')}${wip === 'over' ? '. Over the limit.' : wip === 'full' ? '. At the limit.' : ''}` : '',
+  });
+
   const header = el('div', { className: 'column-header' },
     grip,
     el('input', {
@@ -324,9 +367,16 @@ function renderColumn(col) {
       oninput: (e) => { col.name = e.target.value; commit({ coalesce: true }); },
       onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
     }),
-    el('span', { className: 'col-count', textContent: filtered ? `${visible.length} of ${total}` : total }),
+    col.done ? el('span', { className: 'done-mark', title: 'Done list: cards here count as finished' }, icon('check')) : null,
+    count,
     menuBtn
   );
+  header.oncontextmenu = (e) => {
+    if (e.target.matches('input')) return; // keep the normal text menu for the name field
+    e.preventDefault();
+    openListMenu(menuPoint(e, menuBtn), col);
+  };
+  if (wip === 'over') section.classList.add('over-limit');
 
   section.append(header, list, composerFor === col.id ? renderComposer(col) : el('button', {
     type: 'button',
@@ -357,14 +407,40 @@ function renderComposer(col) {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); add(); }
     if (e.key === 'Escape') { e.preventDefault(); close(); }
   };
+  const templates = board().templates;
+  const tplBtn = templates.length ? el('button', {
+    type: 'button',
+    className: 'btn-quiet',
+    ariaHasPopup: 'true',
+    onclick: () => openPopover(tplBtn, el('div', {},
+      el('div', { className: 'menu-heading', textContent: 'New card from template' }),
+      ...templates.map((t) => el('button', {
+        type: 'button',
+        className: 'menu-item',
+        textContent: t.name,
+        onclick: () => {
+          closePopover();
+          const card = cardFromTemplate(t);
+          if (input.value.trim()) card.title = input.value.trim();
+          col.cards.push(card);
+          commit();
+          composerFor = null;
+          render();
+          openCard(card.id);
+        },
+      })))),
+  }, 'Template') : null;
+
   const box = el('div', { className: 'composer' }, input, el('div', { className: 'composer-actions' },
     el('button', { type: 'button', className: 'btn-primary', textContent: 'Add card', onclick: () => { add(); input.focus(); } }),
+    tplBtn,
     el('button', { type: 'button', className: 'btn-icon', ariaLabel: 'Close', onclick: close }, icon('x')),
-    el('span', { className: 'muted', textContent: 'Enter adds, Esc closes' })
+    !tplBtn && el('span', { className: 'muted', textContent: 'Enter adds, Esc closes' })
   ));
-  // Close when focus leaves the box with nothing typed.
+  // Close when focus leaves the box with nothing typed (but not while its template menu is open).
   box.addEventListener('focusout', () => setTimeout(() => {
-    if (composerFor === col.id && !box.contains(document.activeElement) && !input.value.trim() && document.hasFocus()) close();
+    if (composerFor === col.id && !box.contains(document.activeElement) && !document.activeElement?.closest('.popover')
+      && !input.value.trim() && document.hasFocus()) close();
   }));
   return box;
 }
@@ -381,14 +457,19 @@ function renderLabelChips(card) {
   }));
 }
 
-function renderCard(card) {
+function renderCard(card, col) {
   const li = el('li', { className: 'card' + (selected.has(card.id) ? ' selected' : ''), draggable: true });
   li.dataset.id = card.id;
 
   const open = el('button', { type: 'button', className: 'card-open', textContent: card.title || 'Untitled card' });
-  open.onclick = (e) => (e.ctrlKey || e.metaKey ? toggleSelect(card.id) : openCard(card.id));
+  open.onclick = (e) => {
+    if (e.shiftKey) selectRange(col, card.id);
+    else if (e.ctrlKey || e.metaKey) toggleSelect(card.id);
+    else { selectAnchor = card.id; openCard(card.id); }
+  };
   open.onkeydown = (e) => cardKeydown(e, card);
   open.onkeyup = (e) => { if (e.key === ' ') e.preventDefault(); };
+  li.oncontextmenu = (e) => { e.preventDefault(); openCardMenu(menuPoint(e, open), card.id, board().id); };
 
   const meta = el('div', { className: 'card-meta' });
   if (card.importance) {
@@ -396,7 +477,7 @@ function renderCard(card) {
       impGlyph(card.importance), IMPORTANCE[card.importance]));
   }
   if (card.due) {
-    const status = dueStatus(card.due, today());
+    const status = col.done ? '' : dueStatus(card.due, today()); // finished cards are never overdue
     const label = { overdue: 'Overdue: ', today: '', soon: 'Due soon: ', '': 'Due ' }[status];
     meta.append(el('span', { className: `meta due-chip ${status}`, title: label + card.due },
       icon('cal'), status === 'overdue' ? `${formatDue(card.due)}, overdue` : formatDue(card.due)));
@@ -419,8 +500,8 @@ function renderCard(card) {
       className: 'card-select',
       ariaLabel: `Select ${card.title}`,
       ariaPressed: String(selected.has(card.id)),
-      title: 'Select (Ctrl+click)',
-      onclick: () => toggleSelect(card.id),
+      title: 'Select (Ctrl+click, Shift+click for a range)',
+      onclick: (e) => (e.shiftKey ? selectRange(col, card.id) : toggleSelect(card.id)),
     }, icon('select')),
   ].filter(Boolean));
 
@@ -434,7 +515,24 @@ function renderCard(card) {
 
 function toggleSelect(id) {
   selected.has(id) ? selected.delete(id) : selected.add(id);
+  selectAnchor = id;
   render();
+}
+
+// Shift+click: select every visible card between the last clicked card and this one, in the same list.
+function selectRange(col, id) {
+  const ids = visibleCards(col).map((c) => c.id);
+  const from = ids.indexOf(selectAnchor);
+  const to = ids.indexOf(id);
+  if (from === -1) return toggleSelect(id);
+  for (const x of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) selected.add(x);
+  render();
+}
+
+function selectAll(cards) {
+  for (const c of cards) selected.add(c.id);
+  render();
+  toast(`${plural(selected.size, 'card')} selected`);
 }
 
 function renderAddList(row) {
@@ -477,9 +575,42 @@ function openListMenu(anchor, col) {
   const move = (row, index) => { closePopover(); moveColumn(b, col.id, row, index); commit(); render(); };
 
   const item = (text, onclick, cls = '') => el('button', { type: 'button', className: 'menu-item ' + cls, textContent: text, onclick });
-  openPopover(anchor, el('div', {},
+  const sortBy = (key, label) => item(label, () => {
+    closePopover();
+    sortCards(col, key);
+    commit();
+    render();
+    toast(`Sorted “${col.name}” by ${label.toLowerCase()}`, { action: undoAction });
+  });
+
+  const limit = el('input', {
+    type: 'number', min: 0, max: 999, value: col.wipLimit || '', placeholder: 'None',
+    className: 'limit-input', id: 'wip-input',
+    onchange: (e) => {
+      col.wipLimit = Math.max(0, Math.min(999, parseInt(e.target.value, 10) || 0));
+      commit();
+      render();
+    },
+    onkeydown: (e) => { if (e.key === 'Enter') { e.target.dispatchEvent(new Event('change')); closePopover(); } },
+  });
+
+  const visible = visibleCards(col);
+  openPopover(anchor, el('div', { className: 'list-menu' },
     el('div', { className: 'menu-heading', textContent: 'List color' }),
     swatchRow(col.color, true, (c) => { col.color = c; closePopover(); commit(); render(); }),
+    el('div', { className: 'menu-sep' }),
+    el('div', { className: 'menu-heading', textContent: 'Sort cards by' }),
+    el('div', { className: 'menu-row' }, sortBy('importance', 'Importance'), sortBy('due', 'Due date'), sortBy('title', 'Title')),
+    el('div', { className: 'menu-sep' }),
+    el('label', { className: 'menu-field', htmlFor: 'wip-input' }, 'Card limit', limit),
+    item(col.done ? 'Unmark as done list' : 'Mark as done list', () => {
+      col.done = !col.done;
+      closePopover();
+      commit();
+      render();
+      toast(col.done ? `Cards in “${col.name}” now count as finished` : `“${col.name}” is no longer a done list`);
+    }),
+    visible.length > 0 && item(`Select all ${plural(visible.length, 'card')}`, () => { closePopover(); selectAll(visible); }),
     el('div', { className: 'menu-sep' }),
     pos > 0 && item('Move left', () => move(col.row, pos - 1)),
     pos < rowCols.length - 1 && item('Move right', () => move(col.row, pos + 2)),
@@ -707,11 +838,24 @@ function renderBulkBar() {
       })))),
   }, 'Move to…');
 
+  const dueBtn = el('button', {
+    type: 'button',
+    className: 'btn-quiet',
+    ariaHasPopup: 'true',
+    onclick: () => openPopover(dueBtn, dueQuickPicker((due) => {
+      for (const c of selectedCards()) c.due = due;
+      closePopover();
+      commit();
+      render();
+    })),
+  }, icon('cal'), 'Due date');
+
   bar.replaceChildren(
     el('strong', { textContent: `${cards.length} selected` }),
     el('span', { className: 'bulk-sep' }),
     labelsBtn,
     impBtn,
+    dueBtn,
     moveBtn,
     el('button', { type: 'button', className: 'btn-quiet', onclick: () => archiveCards(cards) }, icon('archive'), 'Archive'),
     el('span', { className: 'bulk-sep' }),
@@ -720,11 +864,11 @@ function renderBulkBar() {
 }
 
 // Label chips for a popover; pressed when every target card has the label.
-function labelPickerFor(getCards, onToggle) {
+function labelPickerFor(getCards, onToggle, b = board()) {
   const wrap = el('div', {});
   const draw = () => {
     const cards = getCards();
-    const labels = board().labels;
+    const labels = b.labels;
     wrap.replaceChildren(
       el('div', { className: 'field-label', textContent: 'Labels' }),
       labels.length ? el('div', { className: 'chip-picker' }, ...labels.map((l) => labelChip(l,
@@ -776,15 +920,18 @@ function openFilter() {
 
 /* ---------- Card dialog ---------- */
 
-function openCard(id) {
+function openCard(id, boardId = state.activeId) {
+  closePopover();
   openCardId = id;
+  cardBoardId = boardId;
   fillCardDialog();
   $('card-dialog').showModal();
   autosize($('card-title'));
   $('card-title').focus();
 }
 
-const currentCard = () => findCard(board(), openCardId);
+const cardBoard = () => state.boards.find((b) => b.id === cardBoardId) || board();
+const currentCard = () => findCard(cardBoard(), openCardId);
 const autosize = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
 
 function fillCardDialog() {
@@ -793,8 +940,8 @@ function fillCardDialog() {
   $('card-desc').value = card.desc;
   $('card-due').value = card.due;
   $('clear-due').hidden = !card.due;
-  $('card-where').textContent = `In ${col.name}, on ${board().name}`;
-  $('card-list').replaceChildren(...board().columns.map((c) => el('option', { value: c.id, textContent: c.name, selected: c === col })));
+  $('card-where').textContent = `In ${col.name}, on ${cardBoard().name}`;
+  $('card-list').replaceChildren(...cardBoard().columns.map((c) => el('option', { value: c.id, textContent: c.name, selected: c === col })));
   renderImportancePicker(card);
   renderCardLabels(card);
   renderChecklist(card);
@@ -810,7 +957,7 @@ function renderImportancePicker(card) {
 }
 
 function renderCardLabels(card) {
-  const labels = board().labels;
+  const labels = cardBoard().labels;
   $('card-labels').replaceChildren(...labels.map((l) => labelChip(l, card.labels.includes(l.id), () => {
     card.labels = card.labels.includes(l.id) ? card.labels.filter((x) => x !== l.id) : [...card.labels, l.id];
     renderCardLabels(card);
@@ -862,12 +1009,19 @@ function bindCardDialog() {
   $('clear-due').onclick = () => { $('card-due').value = ''; $('card-due').onchange(); };
 
   $('card-list').onchange = () => {
-    const toCol = board().columns.find((c) => c.id === $('card-list').value);
-    moveCard(board(), openCardId, toCol.id, toCol.cards.length);
+    const toCol = cardBoard().columns.find((c) => c.id === $('card-list').value);
+    moveCard(cardBoard(), openCardId, toCol.id, toCol.cards.length);
     commit();
     render();
-    $('card-where').textContent = `In ${toCol.name}, on ${board().name}`;
+    $('card-where').textContent = `In ${toCol.name}, on ${cardBoard().name}`;
   };
+
+  $('duplicate-card').onclick = () => {
+    const copy = duplicateCard(cardBoard(), openCardId);
+    fillCardDialogFor(copy.id);
+    toast('Duplicated. You are now editing the copy.', { action: undoAction });
+  };
+  $('save-template').onclick = () => saveAsTemplate(cardBoard(), currentCard().card);
 
   $('new-check').onkeydown = (e) => {
     if (e.key !== 'Enter') return;
@@ -891,14 +1045,44 @@ function bindCardDialog() {
   $('card-dialog').addEventListener('close', () => {
     const found = currentCard();
     if (found && !found.card.title.trim()) { found.card.title = 'Untitled card'; commit(); render(); }
-    document.querySelector(`.card[data-id="${openCardId}"] .card-open`)?.focus();
+    document.querySelector(`.card[data-id="${openCardId}"] .card-open, [data-card="${openCardId}"]`)?.focus();
     openCardId = null;
+    cardBoardId = null;
   });
 
   for (const btn of document.querySelectorAll('[data-close]')) btn.onclick = () => btn.closest('dialog').close();
 }
 
+// Switch the open card dialog to another card on the same board.
+function fillCardDialogFor(id) {
+  openCardId = id;
+  fillCardDialog();
+  autosize($('card-title'));
+  $('card-title').select();
+}
+
+function duplicateCard(b, id) {
+  const { col, index, card } = findCard(b, id);
+  const copy = copyCard(card);
+  copy.title = card.title + ' (copy)';
+  col.cards.splice(index + 1, 0, copy);
+  commit();
+  render();
+  return copy;
+}
+
+function saveAsTemplate(b, card) {
+  const t = templateFromCard(card, card.title);
+  b.templates.push(t);
+  commit();
+  render();
+  toast(`Saved “${t.name}” as a template. Use it from Add card, or manage it in Board settings.`);
+}
+
 /* ---------- Labels dialog ---------- */
+
+// The labels dialog edits the open card's board, or the active board.
+const labelsBoard = () => (openCardId ? cardBoard() : board());
 
 function openLabels() {
   renderLabelList();
@@ -906,7 +1090,7 @@ function openLabels() {
 }
 
 function renderLabelList() {
-  const labels = board().labels;
+  const labels = labelsBoard().labels;
   if (!labels.length) {
     $('label-list').replaceChildren(el('li', { className: 'archive-empty' }, 'No labels yet. Add one to start grouping cards.'));
     return;
@@ -948,14 +1132,15 @@ function renderLabelList() {
         className: 'btn-icon',
         ariaLabel: `Delete label ${l.name || 'unnamed'}`,
         onclick: async () => {
-          const used = activeCards().filter((c) => c.labels.includes(l.id)).length;
+          const lb = labelsBoard();
+          const used = activeCards(lb).filter((c) => c.labels.includes(l.id)).length;
           if (used && !(await confirmDialog({
             title: `Delete label “${l.name || 'Unnamed'}”?`,
             body: `It will be removed from ${plural(used, 'card')}. You can undo this with Ctrl+Z.`,
             confirmText: 'Delete label',
           }))) return;
-          board().labels = labels.filter((x) => x !== l);
-          for (const col of board().columns) for (const c of col.cards) c.labels = c.labels.filter((x) => x !== l.id);
+          lb.labels = labels.filter((x) => x !== l);
+          for (const col of lb.columns) for (const c of col.cards) c.labels = c.labels.filter((x) => x !== l.id);
           filter.labels = filter.labels.filter((x) => x !== l.id);
           after();
         },
@@ -982,7 +1167,7 @@ function renderLabelList() {
 function bindLabels() {
   $('labels-btn').onclick = openLabels;
   $('add-label').onclick = () => {
-    const b = board();
+    const b = labelsBoard();
     b.labels.push(newLabel('', PALETTE[b.labels.length % PALETTE.length]));
     commit();
     renderLabelList();
@@ -1004,28 +1189,9 @@ function bindBoards() {
   $('board-name').onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); };
   $('board-name').onblur = () => { if (!board().name.trim()) { board().name = 'Untitled board'; commit(); render(); } };
 
-  $('board-menu-btn').onclick = () => openPopover($('board-menu-btn'), el('div', {},
-    el('button', { type: 'button', className: 'menu-item', textContent: 'Rename board', onclick: () => { closePopover(); $('board-name').select(); } }),
-    el('div', { className: 'menu-sep' }),
-    el('button', {
-      type: 'button',
-      className: 'menu-item danger',
-      textContent: 'Delete board',
-      onclick: async () => {
-        closePopover();
-        const b = board();
-        if (!(await confirmDialog({
-          title: `Delete “${b.name}”?`,
-          body: `All ${plural(b.columns.length, 'list')} and ${plural(b.columns.flatMap((c) => c.cards).length, 'card')} on it will be deleted. You can undo this with Ctrl+Z.`,
-          confirmText: 'Delete board',
-        }))) return;
-        state.boards = state.boards.filter((x) => x !== b);
-        if (!state.boards.length) state.boards.push(newBoard('My board'));
-        switchBoard(state.boards[0].id);
-        toast(`Deleted board “${b.name}”`, { action: undoAction });
-      },
-    })
-  ));
+  $('board-menu-btn').onclick = () => openBoardMenu($('board-menu-btn'), board().id);
+  $('today-btn').onclick = () => { closePopover(); view = 'today'; render(); };
+  $('back-btn').onclick = () => { closePopover(); view = 'board'; render(); };
 
   $('archive-btn').onclick = () => { renderArchiveList(); $('archive-dialog').showModal(); };
   $('filter-btn').onclick = openFilter;
@@ -1038,6 +1204,30 @@ function bindBoards() {
   };
 }
 
+/* ---------- Panning ---------- */
+
+// Scrollbars are hidden, so dragging the empty board background scrolls it.
+function bindPan() {
+  const rows = $('rows');
+  rows.addEventListener('mousedown', (e) => {
+    if (view !== 'board' || e.button !== 0 || !(e.target === rows || e.target.classList.contains('row'))) return;
+    const start = { x: e.clientX, y: e.clientY, left: rows.scrollLeft, top: rows.scrollTop };
+    rows.classList.add('panning');
+    const move = (m) => {
+      rows.scrollLeft = start.left - (m.clientX - start.x);
+      rows.scrollTop = start.top - (m.clientY - start.y);
+    };
+    const up = () => {
+      rows.classList.remove('panning');
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+    e.preventDefault();
+  });
+}
+
 /* ---------- Global keyboard ---------- */
 
 function bindKeys() {
@@ -1048,16 +1238,22 @@ function bindKeys() {
 
     if (ctrl && !inField && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (ctrl && !inField && e.key === 'y') { e.preventDefault(); redo(); return; }
+    if (ctrl && !inField && e.key === 'a' && view === 'board') {
+      e.preventDefault();
+      selectAll(board().columns.flatMap(visibleCards));
+      return;
+    }
     if (inField || ctrl || e.altKey) return;
 
     if (e.key === '/') { e.preventDefault(); $('search').focus(); }
     else if (e.key === '?') { e.preventDefault(); $('help-dialog').showModal(); }
-    else if (e.key === 'n' || e.key === 'N') {
+    else if ((e.key === 'n' || e.key === 'N') && view === 'board') {
       e.preventDefault();
       const colId = e.target.closest?.('.column')?.dataset.id || board().columns[0]?.id;
       if (colId) openComposer(colId);
     } else if (e.key === 'Escape') {
-      if (selected.size) { selected.clear(); render(); }
+      if (view !== 'board') { view = 'board'; render(); }
+      else if (selected.size) { selected.clear(); render(); }
       else if (filterCount(filter)) clearFilters();
     }
   });
@@ -1076,14 +1272,14 @@ function checkReminders() {
   const n = new Notification('Kanban', { body: parts.join(', ') + '.' });
   n.onclick = () => {
     window.storage.focus();
-    filter = { ...emptyFilter(), due: overdue ? 'overdue' : 'today' };
+    view = 'today';
     render();
   };
 }
 
 /* ---------- Start ---------- */
 
-(async function init() {
+async function init() {
   let res;
   try {
     res = await window.storage.load();
@@ -1107,10 +1303,14 @@ function checkReminders() {
   bindCardDialog();
   bindLabels();
   bindKeys();
+  bindPan();
   render();
   if (res.error) toast(res.error, { error: true });
 
   $('version').textContent = 'v' + (await window.storage.version());
   setTimeout(checkReminders, 3000);
   setInterval(checkReminders, 15 * 60 * 1000); // catches the date changing while the app stays open
-})();
+}
+
+// Wait for menus.js and views.js, which load after this file.
+document.addEventListener('DOMContentLoaded', init);
