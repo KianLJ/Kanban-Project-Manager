@@ -1,148 +1,339 @@
-/* global PALETTE, IMPORTANCE, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard,
-   rowsOf, moveColumn, compactRows, toggleLabelOnCards, moveItem, isOverdue */
+/* global PALETTE, IMPORTANCE, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard, rowsOf,
+   moveColumn, compactRows, toggleLabelOnCards, moveItem, dueStatus, emptyFilter, filterCount, matchesFilter,
+   createHistory, dueSummary */
+
+/* ---------- State ---------- */
+
 let state;
+let filter = emptyFilter();
+const selected = new Set(); // card ids picked with Ctrl+click, Space or the round select button
+const history = createHistory(100);
+let lastSnapshot = '';
+let lastCommitAt = 0;
+let composerFor = null; // list id with the inline "add card" box open
+let addingListRow = null; // row index with the inline "add list" box open
 let openCardId = null;
-const selected = new Set(); // card ids picked with Ctrl+click
 
 const CARD_TYPE = 'application/x-card';
 const COLUMN_TYPE = 'application/x-column';
+const LABEL_TYPE = 'application/x-label';
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const $ = (id) => document.getElementById(id);
 const board = () => state.boards.find((b) => b.id === state.activeId);
 const today = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD in local time
-const allCards = () => board().columns.flatMap((c) => c.cards);
-const selectedCards = () => allCards().filter((c) => selected.has(c.id));
+const activeCards = (b = board()) => b.columns.flatMap((c) => c.cards.filter((k) => !k.archived));
+const visibleCards = (col) => col.cards.filter((c) => !c.archived && matchesFilter(c, filter, today()));
+const selectedCards = () => activeCards().filter((c) => selected.has(c.id));
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
+  node.append(...children.filter((c) => c != null && c !== false));
   return node;
 }
 
-function save() {
-  window.storage.save(state);
+function icon(name, cls = 'icon') {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', cls);
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(SVG_NS, 'use');
+  use.setAttribute('href', '#i-' + name);
+  svg.append(use);
+  return svg;
 }
 
-/* ---------- Swatch popover (list and label colors) ---------- */
+// Four rising bars, filled up to the importance level.
+function impGlyph(level) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 14 12');
+  svg.setAttribute('aria-hidden', 'true');
+  [3, 5.5, 8, 10.5].forEach((h, i) => {
+    const r = document.createElementNS(SVG_NS, 'rect');
+    Object.entries({ x: i * 3.7, y: 12 - h, width: 2.6, height: h, rx: 0.8 }).forEach(([k, v]) => r.setAttribute(k, v));
+    if (i < level) r.setAttribute('class', 'on');
+    svg.append(r);
+  });
+  return svg;
+}
 
-function openSwatches(anchor, current, allowNone, onPick) {
-  document.querySelector('.swatches')?.remove();
+function formatDue(iso) {
+  const t = today();
+  if (iso === t) return 'Today';
+  const d = new Date(iso + 'T00:00:00');
+  const opts = { day: 'numeric', month: 'short' };
+  if (d.getFullYear() !== new Date().getFullYear()) opts.year = 'numeric';
+  return d.toLocaleDateString(undefined, opts);
+}
+
+/* ---------- Saving and undo ---------- */
+
+const snapshot = () => JSON.stringify({ boards: state.boards, activeId: state.activeId });
+
+function persist() {
+  window.storage.save(state).catch((err) => toast(`Changes could not be saved: ${err.message}`, { error: true }));
+}
+
+// Call after every change to board data. Typing bursts (coalesce) become one undo step.
+function commit({ coalesce = false } = {}) {
+  const now = snapshot();
+  if (now === lastSnapshot) return;
+  if (!(coalesce && Date.now() - lastCommitAt < 1200)) history.record(lastSnapshot);
+  lastSnapshot = now;
+  lastCommitAt = coalesce ? Date.now() : 0;
+  persist();
+}
+
+function restore(snap, message) {
+  const s = JSON.parse(snap);
+  state.boards = s.boards;
+  state.activeId = s.activeId;
+  lastSnapshot = snap;
+  lastCommitAt = 0;
+  persist();
+  render();
+  toast(message);
+}
+
+function undo() {
+  const snap = history.undo(snapshot());
+  snap ? restore(snap, 'Undone') : toast('Nothing to undo');
+}
+
+function redo() {
+  const snap = history.redo(snapshot());
+  snap ? restore(snap, 'Redone') : toast('Nothing to redo');
+}
+
+/* ---------- Toast, confirm, popover ---------- */
+
+let toastTimer;
+function toast(message, { action, error = false } = {}) {
+  const t = $('toast');
+  clearTimeout(toastTimer);
+  t.className = 'toast' + (error ? ' error' : '') + (selected.size ? ' lift' : '');
+  t.replaceChildren(el('span', { textContent: message }));
+  if (action) t.append(el('button', { type: 'button', textContent: action.label, onclick: () => { t.hidden = true; action.run(); } }));
+  t.hidden = false;
+  toastTimer = setTimeout(() => { t.hidden = true; }, error ? 9000 : 5000);
+}
+
+const undoAction = { label: 'Undo', run: () => undo() };
+
+function confirmDialog({ title, body, confirmText }) {
+  const d = $('confirm-dialog');
+  $('confirm-title').textContent = title;
+  $('confirm-body').textContent = body;
+  $('confirm-ok').textContent = confirmText;
+  d.showModal();
+  $('confirm-cancel').focus();
+  return new Promise((resolve) => {
+    const done = (v) => { d.close(); resolve(v); };
+    $('confirm-ok').onclick = () => done(true);
+    $('confirm-cancel').onclick = () => done(false);
+    d.onclose = () => resolve(false); // Escape
+  });
+}
+
+let popoverClose = null;
+function openPopover(anchor, content, cls = '') {
+  closePopover();
+  const pop = el('div', { className: 'popover ' + cls }, content);
+  // Inside an open <dialog> only the top layer is clickable, so attach there.
+  (anchor.closest('dialog') || document.body).append(pop);
+  const r = anchor.getBoundingClientRect();
+  const left = Math.min(r.left, window.innerWidth - pop.offsetWidth - 12);
+  const below = r.bottom + 6 + pop.offsetHeight < window.innerHeight;
+  pop.style.left = Math.max(8, left) + 'px';
+  pop.style.top = (below ? r.bottom + 6 : r.top - pop.offsetHeight - 6) + 'px';
+  anchor.setAttribute('aria-expanded', 'true');
+
+  const onDown = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) closePopover(); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closePopover(); anchor.focus(); } };
+  setTimeout(() => document.addEventListener('mousedown', onDown));
+  document.addEventListener('keydown', onKey, true);
+  popoverClose = () => {
+    pop.remove();
+    anchor.setAttribute('aria-expanded', 'false');
+    document.removeEventListener('mousedown', onDown);
+    document.removeEventListener('keydown', onKey, true);
+    popoverClose = null;
+  };
+  pop.querySelector('button, input')?.focus();
+  return pop;
+}
+const closePopover = () => popoverClose?.();
+
+function swatchRow(current, allowNone, onPick) {
   const colors = allowNone ? ['', ...PALETTE] : PALETTE;
-  const pop = el('div', { className: 'swatches' }, ...colors.map((c) => {
+  return el('div', { className: 'swatch-row' }, ...colors.map((c) => {
     const b = el('button', {
       type: 'button',
-      className: c ? '' : 'none',
-      title: c || 'No color',
-      ariaLabel: c ? `Color ${c}` : 'No color',
+      className: 'swatch' + (c ? '' : ' none'),
+      title: c ? '' : 'No color',
+      ariaLabel: c ? `Color ${PALETTE.indexOf(c) + 1}` : 'No color',
       ariaPressed: String(c === current),
-      onclick: () => { pop.remove(); onPick(c); },
+      onclick: () => onPick(c),
     });
     if (c) b.style.background = c;
     return b;
-  }));
-  const r = anchor.getBoundingClientRect();
-  pop.style.left = r.left + 'px';
-  pop.style.top = r.bottom + 4 + 'px';
-  // Inside an open <dialog> only the top layer is clickable, so attach there.
-  (anchor.closest('dialog') || document.body).append(pop);
-  setTimeout(() => document.addEventListener('mousedown', function close(e) {
-    if (pop.contains(e.target)) return;
-    pop.remove();
-    document.removeEventListener('mousedown', close);
   }));
 }
 
 /* ---------- Render ---------- */
 
 function render() {
-  for (const id of selected) if (!findCard(board(), id)) selected.delete(id);
+  const focusedCard = document.activeElement?.closest?.('.card')?.dataset.id;
+  const composerFocused = document.activeElement?.closest?.('.composer') != null;
+
+  for (const id of selected) if (!findCard(board(), id) || findCard(board(), id).card.archived) selected.delete(id);
+  document.body.classList.toggle('selecting', selected.size > 0);
+
   renderSidebar();
-  $('board-name').value = board().name;
+  if (document.activeElement !== $('board-name')) $('board-name').value = board().name;
+  renderFilterState();
   renderRows();
   renderBulkBar();
+
+  if (focusedCard) document.querySelector(`.card[data-id="${focusedCard}"] .card-open`)?.focus();
+  if (composerFocused || focusComposer) document.querySelector('.composer textarea')?.focus();
+  focusComposer = false;
+}
+
+let focusComposer = false; // set when the composer opens, so render focuses it once
+function openComposer(colId) {
+  composerFor = colId;
+  focusComposer = true;
+  render();
 }
 
 function renderSidebar() {
-  $('board-list').replaceChildren(
-    ...state.boards.map((b) =>
-      el('li', {}, el('button', {
-        textContent: b.name || 'Untitled',
-        onclick: () => { state.activeId = b.id; selected.clear(); save(); render(); },
-        ariaCurrent: String(b.id === state.activeId),
-      }))
-    )
+  $('board-list').replaceChildren(...state.boards.map((b) =>
+    el('li', {}, el('button', {
+      type: 'button',
+      ariaCurrent: b.id === state.activeId ? 'page' : null,
+      onclick: () => switchBoard(b.id),
+    }, el('span', { className: 'name', textContent: b.name || 'Untitled board' }),
+    el('span', { className: 'n', textContent: activeCards(b).length, ariaLabel: `${plural(activeCards(b).length, 'card')}` })))
+  ));
+
+  const modes = [['system', 'Auto', 'system'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']];
+  $('theme-switch').replaceChildren(...modes.map(([mode, name, ic]) => el('button', {
+    type: 'button',
+    ariaPressed: String(state.settings.theme === mode),
+    title: mode === 'system' ? 'Follow the Windows setting' : `${name} theme`,
+    onclick: () => setTheme(mode),
+  }, icon(ic), name)));
+}
+
+function switchBoard(id) {
+  state.activeId = id;
+  selected.clear();
+  filter = emptyFilter();
+  $('search').value = '';
+  composerFor = null;
+  addingListRow = null;
+  commit();
+  render();
+}
+
+function setTheme(mode) {
+  state.settings.theme = mode;
+  window.storage.setTheme(mode);
+  persist();
+  renderSidebar();
+}
+
+function renderFilterState() {
+  const n = filterCount(filter);
+  $('filter-count').hidden = !n;
+  $('filter-count').textContent = n;
+  $('filter-btn').classList.toggle('active', n > 0);
+  $('filter-btn').ariaLabel = n ? `Filter, ${n} active` : 'Filter';
+
+  const summary = $('filter-summary');
+  summary.hidden = !n;
+  if (!n) return;
+  const all = activeCards();
+  const shown = all.filter((c) => matchesFilter(c, filter, today())).length;
+  summary.replaceChildren(
+    el('span', { textContent: shown ? `Showing ${shown} of ${plural(all.length, 'card')}` : 'No cards match these filters' }),
+    el('button', { type: 'button', className: 'link-btn', textContent: 'Clear filters', onclick: clearFilters })
   );
+}
+
+function clearFilters() {
+  filter = emptyFilter();
+  $('search').value = '';
+  closePopover();
+  render();
 }
 
 function renderRows() {
   const rows = rowsOf(board());
   const rowEls = rows.map((cols, i) => {
-    const row = el('div', { className: 'row' }, ...cols.map(renderColumn), addColumnButton(i));
+    const row = el('div', { className: 'row' }, ...cols.map(renderColumn), renderAddList(i));
     setupColumnDropZone(row, i);
     return row;
   });
-  const newRow = el('div', { className: 'new-row', textContent: 'Drop a list here to start a new row' });
+  const newRow = el('div', { className: 'new-row', textContent: 'Drop here to start a new row of lists' });
   setupColumnDropZone(newRow, rows.length);
   $('rows').replaceChildren(...rowEls, newRow);
 }
 
 function renderColumn(col) {
-  const list = el('ul', { className: 'cards' }, ...col.cards.map(renderCard));
-  setupCardDropZone(list, col);
+  const visible = visibleCards(col);
+  const total = col.cards.filter((c) => !c.archived).length;
+  const filtered = filterCount(filter) > 0;
 
-  const grip = el('span', { className: 'grip', textContent: '⠿', title: 'Drag to move list', draggable: true });
+  const list = el('ul', { className: 'cards' }, ...visible.map((c) => renderCard(c, col)));
+  if (!visible.length && composerFor !== col.id) {
+    list.append(el('li', { className: 'list-empty', textContent: filtered && total ? 'No matching cards' : 'No cards yet' }));
+  }
+  setupCardDropZone(list, col, visible);
+
+  const section = el('section', { className: 'column', ariaLabel: col.name });
+  section.dataset.id = col.id;
+
+  const grip = el('span', { className: 'grip', title: 'Drag to move this list', draggable: true }, icon('grip'));
   grip.ondragstart = (e) => {
     e.dataTransfer.setData(COLUMN_TYPE, col.id);
+    e.dataTransfer.setDragImage(section, 20, 20);
+    section.classList.add('dragging');
     document.body.classList.add('dragging-column');
   };
-  grip.ondragend = () => document.body.classList.remove('dragging-column');
+  grip.ondragend = () => {
+    section.classList.remove('dragging');
+    document.body.classList.remove('dragging-column');
+  };
 
-  const dot = el('button', {
+  const menuBtn = el('button', {
     type: 'button',
-    className: 'color-dot',
-    title: 'List color',
-    ariaLabel: `Color for list ${col.name}`,
-    onclick: () => openSwatches(dot, col.color, true, (c) => { col.color = c; save(); render(); }),
-  });
-  if (col.color) dot.style.background = col.color;
+    className: 'btn-icon',
+    ariaLabel: `Options for list ${col.name}`,
+    ariaHasPopup: 'true',
+    onclick: () => openListMenu(menuBtn, col),
+  }, icon('more'));
 
   const header = el('div', { className: 'column-header' },
     grip,
-    dot,
     el('input', {
       value: col.name,
       ariaLabel: 'List name',
-      onchange: (e) => { col.name = e.target.value; save(); },
+      spellcheck: false,
+      oninput: (e) => { col.name = e.target.value; commit({ coalesce: true }); },
+      onkeydown: (e) => { if (e.key === 'Enter') e.target.blur(); },
     }),
-    el('span', { className: 'count', textContent: col.cards.length }),
-    el('button', {
-      className: 'ghost danger',
-      textContent: '✕',
-      title: 'Delete list',
-      ariaLabel: `Delete list ${col.name}`,
-      onclick: () => {
-        if (col.cards.length && !confirm(`Delete "${col.name}" and its ${col.cards.length} card(s)?`)) return;
-        board().columns = board().columns.filter((c) => c !== col);
-        compactRows(board());
-        save(); render();
-      },
-    })
+    el('span', { className: 'col-count', textContent: filtered ? `${visible.length} of ${total}` : total }),
+    menuBtn
   );
 
-  const addBtn = el('button', {
-    className: 'ghost add-card',
-    textContent: '+ Add card',
-    onclick: () => {
-      // Electron has no window.prompt: create the card and open it for editing.
-      const card = newCard('New card');
-      col.cards.push(card);
-      save(); render();
-      openCard(card.id);
-      $('card-title').select();
-    },
-  });
+  section.append(header, list, composerFor === col.id ? renderComposer(col) : el('button', {
+    type: 'button',
+    className: 'btn-quiet add-card',
+    onclick: () => openComposer(col.id),
+  }, icon('plus'), 'Add card'));
 
-  const section = el('section', { className: 'column' }, header, list, addBtn);
   if (col.color) {
     section.classList.add('colored');
     section.style.setProperty('--col-color', col.color);
@@ -150,58 +341,89 @@ function renderColumn(col) {
   return section;
 }
 
+function renderComposer(col) {
+  const input = el('textarea', { placeholder: 'What needs doing?', ariaLabel: `New card in ${col.name}`, rows: 2 });
+  const add = () => {
+    const title = input.value.trim();
+    if (!title) return;
+    const card = newCard(title);
+    col.cards.push(card);
+    commit();
+    if (!matchesFilter(card, filter, today())) toast('Card added. It is hidden by the current filter.');
+    render();
+  };
+  const close = () => { composerFor = null; render(); };
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); add(); }
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+  };
+  const box = el('div', { className: 'composer' }, input, el('div', { className: 'composer-actions' },
+    el('button', { type: 'button', className: 'btn-primary', textContent: 'Add card', onclick: () => { add(); input.focus(); } }),
+    el('button', { type: 'button', className: 'btn-icon', ariaLabel: 'Close', onclick: close }, icon('x')),
+    el('span', { className: 'muted', textContent: 'Enter adds, Esc closes' })
+  ));
+  // Close when focus leaves the box with nothing typed.
+  box.addEventListener('focusout', () => setTimeout(() => {
+    if (composerFor === col.id && !box.contains(document.activeElement) && !input.value.trim() && document.hasFocus()) close();
+  }));
+  return box;
+}
+
 function renderLabelChips(card) {
   const labels = board().labels.filter((l) => card.labels.includes(l.id));
   if (!labels.length) return null;
   return el('div', { className: 'card-labels' }, ...labels.map((l) => {
-    const s = el('span', { className: l.name ? 'named' : '', textContent: l.name, title: l.name });
+    const s = el('span', l.name
+      ? { className: 'label-chip', textContent: l.name }
+      : { className: 'label-bar', title: 'Unnamed label' });
     s.style.background = l.color;
     return s;
   }));
 }
 
 function renderCard(card) {
-  const li = el('li', { className: 'card', draggable: true, tabIndex: 0 });
+  const li = el('li', { className: 'card' + (selected.has(card.id) ? ' selected' : ''), draggable: true });
   li.dataset.id = card.id;
-  if (selected.has(card.id)) li.classList.add('selected');
-  const imp = IMPORTANCE[card.importance];
-  if (card.importance) li.style.setProperty('--imp', imp.color);
 
-  const chips = renderLabelChips(card);
-  if (chips) li.append(chips);
-  li.append(el('div', { className: 'card-title', textContent: card.title }));
+  const open = el('button', { type: 'button', className: 'card-open', textContent: card.title || 'Untitled card' });
+  open.onclick = (e) => (e.ctrlKey || e.metaKey ? toggleSelect(card.id) : openCard(card.id));
+  open.onkeydown = (e) => cardKeydown(e, card);
+  open.onkeyup = (e) => { if (e.key === ' ') e.preventDefault(); };
 
   const meta = el('div', { className: 'card-meta' });
   if (card.importance) {
-    const badge = el('span', { className: 'importance', textContent: '▲ ' + imp.name });
-    badge.style.color = imp.color;
-    meta.append(badge);
+    meta.append(el('span', { className: `meta imp imp-${card.importance}`, title: 'Importance' },
+      impGlyph(card.importance), IMPORTANCE[card.importance]));
   }
   if (card.due) {
-    meta.append(el('span', {
-      className: isOverdue(card.due, today()) ? 'overdue' : '',
-      textContent: '📅 ' + card.due,
-    }));
+    const status = dueStatus(card.due, today());
+    const label = { overdue: 'Overdue: ', today: '', soon: 'Due soon: ', '': 'Due ' }[status];
+    meta.append(el('span', { className: `meta due-chip ${status}`, title: label + card.due },
+      icon('cal'), status === 'overdue' ? `${formatDue(card.due)}, overdue` : formatDue(card.due)));
   }
   if (card.checklist.length) {
     const done = card.checklist.filter((i) => i.done).length;
     meta.append(el('span', {
-      className: done === card.checklist.length ? 'complete' : '',
-      textContent: `☑ ${done}/${card.checklist.length}`,
-    }));
+      className: 'meta' + (done === card.checklist.length ? ' complete' : ''),
+      title: `Checklist: ${done} of ${card.checklist.length} done`,
+    }, icon('check'), `${done}/${card.checklist.length}`));
   }
-  if (card.desc) meta.append(el('span', { textContent: '≡', title: 'Has description' }));
-  if (meta.childElementCount) li.append(meta);
+  if (card.desc.trim()) meta.append(el('span', { className: 'meta', title: 'Has notes' }, icon('notes')));
 
-  const toggleSelect = () => {
-    selected.has(card.id) ? selected.delete(card.id) : selected.add(card.id);
-    render();
-  };
-  li.onclick = (e) => (e.ctrlKey || e.metaKey ? toggleSelect() : openCard(card.id));
-  li.onkeydown = (e) => {
-    if (e.key === 'Enter') openCard(card.id);
-    if (e.key === ' ') { e.preventDefault(); toggleSelect(); }
-  };
+  li.append(...[
+    renderLabelChips(card),
+    el('div', { className: 'card-title' }, open),
+    meta.childElementCount ? meta : null,
+    el('button', {
+      type: 'button',
+      className: 'card-select',
+      ariaLabel: `Select ${card.title}`,
+      ariaPressed: String(selected.has(card.id)),
+      title: 'Select (Ctrl+click)',
+      onclick: () => toggleSelect(card.id),
+    }, icon('select')),
+  ].filter(Boolean));
+
   li.ondragstart = (e) => {
     e.dataTransfer.setData(CARD_TYPE, card.id);
     li.classList.add('dragging');
@@ -210,19 +432,76 @@ function renderCard(card) {
   return li;
 }
 
-function addColumnButton(row) {
-  return el('button', {
-    className: 'ghost add-column',
-    textContent: '+ Add list',
-    onclick: () => {
-      const col = newColumn('New list', row);
-      const b = board();
-      const last = b.columns.findLastIndex((c) => c.row === row);
-      b.columns.splice(last + 1, 0, col);
-      save(); render();
-      $('rows').querySelectorAll('.row')[row].querySelector('.column:last-of-type input').select();
-    },
-  });
+function toggleSelect(id) {
+  selected.has(id) ? selected.delete(id) : selected.add(id);
+  render();
+}
+
+function renderAddList(row) {
+  if (addingListRow !== row) {
+    return el('button', {
+      type: 'button',
+      className: 'btn-quiet add-column',
+      onclick: () => { addingListRow = row; render(); $('new-list-name').focus(); },
+    }, icon('plus'), 'Add list');
+  }
+  const input = el('input', { id: 'new-list-name', placeholder: 'List name', ariaLabel: 'New list name' });
+  const close = () => { addingListRow = null; render(); };
+  const add = () => {
+    const name = input.value.trim();
+    if (!name) return close();
+    const b = board();
+    const last = b.columns.findLastIndex((c) => c.row === row);
+    b.columns.splice(last + 1, 0, newColumn(name, row));
+    addingListRow = null;
+    commit();
+    render();
+  };
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter') add();
+    if (e.key === 'Escape') close();
+  };
+  return el('div', { className: 'add-column-form' }, input, el('div', { className: 'composer-actions' },
+    el('button', { type: 'button', className: 'btn-primary', textContent: 'Add list', onclick: add }),
+    el('button', { type: 'button', className: 'btn-icon', ariaLabel: 'Cancel', onclick: close }, icon('x'))
+  ));
+}
+
+/* ---------- List menu ---------- */
+
+function openListMenu(anchor, col) {
+  const b = board();
+  const rows = rowsOf(b);
+  const rowCols = rows[col.row];
+  const pos = rowCols.indexOf(col);
+  const move = (row, index) => { closePopover(); moveColumn(b, col.id, row, index); commit(); render(); };
+
+  const item = (text, onclick, cls = '') => el('button', { type: 'button', className: 'menu-item ' + cls, textContent: text, onclick });
+  openPopover(anchor, el('div', {},
+    el('div', { className: 'menu-heading', textContent: 'List color' }),
+    swatchRow(col.color, true, (c) => { col.color = c; closePopover(); commit(); render(); }),
+    el('div', { className: 'menu-sep' }),
+    pos > 0 && item('Move left', () => move(col.row, pos - 1)),
+    pos < rowCols.length - 1 && item('Move right', () => move(col.row, pos + 2)),
+    col.row > 0 && item('Move to row above', () => move(col.row - 1, rows[col.row - 1].length)),
+    item(col.row < rows.length - 1 ? 'Move to row below' : 'Move to a new row', () => move(col.row + 1, rows[col.row + 1]?.length ?? 0)),
+    el('div', { className: 'menu-sep' }),
+    item('Delete list', () => { closePopover(); deleteList(col); }, 'danger')
+  ));
+}
+
+async function deleteList(col) {
+  const n = col.cards.length;
+  if (n && !(await confirmDialog({
+    title: `Delete “${col.name}”?`,
+    body: `Its ${plural(n, 'card')} will be deleted too. You can undo this with Ctrl+Z.`,
+    confirmText: 'Delete list',
+  }))) return;
+  board().columns = board().columns.filter((c) => c !== col);
+  compactRows(board());
+  commit();
+  render();
+  toast(`Deleted list “${col.name}”`, { action: undoAction });
 }
 
 /* ---------- Drag and drop ---------- */
@@ -233,26 +512,33 @@ const dropIndex = (children, e, axis) => children.filter((c) => {
   return axis === 'x' ? r.left + r.width / 2 < e.clientX : r.top + r.height / 2 < e.clientY;
 }).length;
 
-function setupCardDropZone(list, col) {
+// Position among visible cards to a position in col.cards (hidden cards keep their places).
+function realIndex(col, visible, i) {
+  if (i < visible.length) return col.cards.indexOf(visible[i]);
+  return visible.length ? col.cards.indexOf(visible.at(-1)) + 1 : col.cards.length;
+}
+
+function setupCardDropZone(list, col, visible) {
   list.ondragover = (e) => {
     if (!e.dataTransfer.types.includes(CARD_TYPE)) return;
     e.preventDefault();
     list.classList.add('drag-over');
   };
-  list.ondragleave = () => list.classList.remove('drag-over');
+  list.ondragleave = (e) => { if (!list.contains(e.relatedTarget)) list.classList.remove('drag-over'); };
   list.ondrop = (e) => {
     const id = e.dataTransfer.getData(CARD_TYPE);
     if (!id) return;
     e.preventDefault();
     list.classList.remove('drag-over');
-    let index = dropIndex([...list.children], e, 'y');
+    let index = realIndex(col, visible, dropIndex([...list.querySelectorAll(':scope > .card')], e, 'y'));
     // Dragging a selected card moves the whole selection, in selection order.
     const ids = selected.has(id) ? [...selected] : [id];
     for (const cardId of ids) {
       moveCard(board(), cardId, col.id, index);
       index = findCard(board(), cardId).index + 1;
     }
-    save(); render();
+    commit();
+    render();
   };
 }
 
@@ -269,11 +555,105 @@ function setupColumnDropZone(zone, row) {
     e.preventDefault();
     document.body.classList.remove('dragging-column');
     moveColumn(board(), id, row, dropIndex([...zone.querySelectorAll(':scope > .column')], e, 'x'));
-    save(); render();
+    commit();
+    render();
   };
 }
 
-/* ---------- Bulk actions ---------- */
+/* ---------- Keyboard on cards ---------- */
+
+function cardKeydown(e, card) {
+  const found = findCard(board(), card.id);
+  const cols = [...document.querySelectorAll('.column')];
+  const colEl = e.target.closest('.column');
+  const ci = cols.indexOf(colEl);
+  const buttons = (c) => [...c.querySelectorAll('.card-open')];
+  const mine = buttons(colEl);
+  const i = mine.indexOf(e.target);
+  const arrows = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+
+  if (e.key === ' ') {
+    e.preventDefault();
+    toggleSelect(card.id);
+  } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    e.preventDefault();
+    archiveCards(selected.has(card.id) ? selectedCards() : [card]);
+  } else if (arrows[e.key] && e.altKey) {
+    e.preventDefault();
+    const [dx, dy] = arrows[e.key];
+    const visible = visibleCards(found.col);
+    const vi = visible.indexOf(card);
+    if (dy) {
+      const target = vi + dy;
+      if (target < 0 || target >= visible.length) return;
+      moveCard(board(), card.id, found.col.id, realIndex(found.col, visible, dy > 0 ? target + 1 : target));
+    } else {
+      const targetEl = cols[ci + dx];
+      if (!targetEl) return;
+      const toCol = board().columns.find((c) => c.id === targetEl.dataset.id);
+      moveCard(board(), card.id, toCol.id, realIndex(toCol, visibleCards(toCol), vi));
+    }
+    commit();
+    render();
+  } else if (arrows[e.key]) {
+    e.preventDefault();
+    const [dx, dy] = arrows[e.key];
+    if (dy) mine[i + dy]?.focus();
+    else {
+      for (let j = ci + dx; j >= 0 && j < cols.length; j += dx) {
+        const other = buttons(cols[j]);
+        if (other.length) { other[Math.min(i, other.length - 1)].focus(); break; }
+      }
+    }
+  }
+}
+
+/* ---------- Archive ---------- */
+
+function archiveCards(cards) {
+  if (!cards.length) return;
+  for (const c of cards) c.archived = true;
+  for (const c of cards) selected.delete(c.id);
+  commit();
+  render();
+  toast(cards.length === 1 ? `Archived “${cards[0].title}”` : `Archived ${plural(cards.length, 'card')}`, { action: undoAction });
+}
+
+function renderArchiveList() {
+  const items = board().columns.flatMap((col) => col.cards.filter((c) => c.archived).map((card) => ({ card, col })));
+  if (!items.length) {
+    $('archive-list').replaceChildren(el('li', { className: 'archive-empty' },
+      'Nothing archived. Archived cards wait here so you can restore them.'));
+    return;
+  }
+  $('archive-list').replaceChildren(...items.map(({ card, col }) => el('li', {},
+    el('div', { className: 't' }, el('span', { textContent: card.title }), el('small', { textContent: `From ${col.name}` })),
+    el('button', {
+      type: 'button',
+      className: 'btn-quiet',
+      onclick: () => { card.archived = false; commit(); render(); renderArchiveList(); toast(`Restored “${card.title}”`); },
+    }, icon('undo'), 'Restore'),
+    el('button', {
+      type: 'button',
+      className: 'btn-icon',
+      ariaLabel: `Delete “${card.title}” permanently`,
+      title: 'Delete permanently',
+      onclick: async () => {
+        if (!(await confirmDialog({
+          title: 'Delete this card permanently?',
+          body: `“${card.title}” will be removed. You can still undo this with Ctrl+Z before closing the app.`,
+          confirmText: 'Delete card',
+        }))) return;
+        col.cards = col.cards.filter((c) => c !== card);
+        commit();
+        render();
+        renderArchiveList();
+      },
+    }, icon('trash'))
+  )));
+}
+
+/* ---------- Bulk bar ---------- */
 
 function renderBulkBar() {
   const bar = $('bulk-bar');
@@ -281,254 +661,456 @@ function renderBulkBar() {
   bar.hidden = !cards.length;
   if (!cards.length) return;
 
-  const labelButtons = board().labels.map((l) => {
-    const b = el('button', {
+  const labelsBtn = el('button', {
+    type: 'button',
+    className: 'btn-quiet',
+    ariaHasPopup: 'true',
+    onclick: () => openPopover(labelsBtn, labelPickerFor(() => selectedCards(), (id) => {
+      toggleLabelOnCards(selectedCards(), id);
+      commit();
+      render();
+    }), 'filter-pop'),
+  }, icon('tag'), 'Labels');
+
+  const impBtn = el('button', {
+    type: 'button',
+    className: 'btn-quiet',
+    ariaHasPopup: 'true',
+    onclick: () => openPopover(impBtn, el('div', {}, ...IMPORTANCE.map((name, i) => el('button', {
       type: 'button',
-      className: 'label-toggle',
-      textContent: l.name || ' ',
-      title: l.name || 'Unnamed label',
-      ariaLabel: `Toggle label ${l.name || l.color}`,
-      ariaPressed: String(cards.every((c) => c.labels.includes(l.id))),
-      onclick: () => { toggleLabelOnCards(selectedCards(), l.id); save(); render(); },
-    });
-    b.style.background = l.color;
-    return b;
-  });
+      className: 'menu-item',
+      onclick: () => {
+        for (const c of selectedCards()) c.importance = i;
+        closePopover();
+        commit();
+        render();
+      },
+    }, el('span', { className: `imp imp-${i}` }, impGlyph(i)), name)))),
+  }, el('span', { className: 'imp' }, impGlyph(3)), 'Importance');
 
-  const importance = el('select', {
-    ariaLabel: 'Set importance',
-    onchange: (e) => {
-      for (const c of selectedCards()) c.importance = Number(e.target.value);
-      save(); render();
-    },
-  }, el('option', { textContent: 'Importance…', value: '', disabled: true, selected: true }),
-  ...IMPORTANCE.map((imp, i) => el('option', { value: i, textContent: imp.name })));
-
-  const move = el('select', {
-    ariaLabel: 'Move to list',
-    onchange: (e) => {
-      const col = board().columns.find((c) => c.id === e.target.value);
-      for (const c of selectedCards()) moveCard(board(), c.id, col.id, col.cards.length);
-      save(); render();
-    },
-  }, el('option', { textContent: 'Move to…', value: '', disabled: true, selected: true }),
-  ...board().columns.map((c) => el('option', { value: c.id, textContent: c.name })));
+  const moveBtn = el('button', {
+    type: 'button',
+    className: 'btn-quiet',
+    ariaHasPopup: 'true',
+    onclick: () => openPopover(moveBtn, el('div', {},
+      el('div', { className: 'menu-heading', textContent: 'Move to list' }),
+      ...board().columns.map((col) => el('button', {
+        type: 'button',
+        className: 'menu-item',
+        textContent: col.name,
+        onclick: () => {
+          for (const c of selectedCards()) moveCard(board(), c.id, col.id, col.cards.length);
+          closePopover();
+          commit();
+          render();
+        },
+      })))),
+  }, 'Move to…');
 
   bar.replaceChildren(
     el('strong', { textContent: `${cards.length} selected` }),
-    el('div', { className: 'bulk-labels' }, ...labelButtons),
-    importance,
-    move,
-    el('button', {
-      type: 'button',
-      className: 'ghost danger',
-      textContent: 'Delete',
-      onclick: () => {
-        if (!confirm(`Delete ${cards.length} card(s)?`)) return;
-        for (const col of board().columns) col.cards = col.cards.filter((c) => !selected.has(c.id));
-        selected.clear();
-        save(); render();
-      },
-    }),
-    el('button', { type: 'button', className: 'ghost', textContent: 'Clear (Esc)', onclick: () => { selected.clear(); render(); } })
+    el('span', { className: 'bulk-sep' }),
+    labelsBtn,
+    impBtn,
+    moveBtn,
+    el('button', { type: 'button', className: 'btn-quiet', onclick: () => archiveCards(cards) }, icon('archive'), 'Archive'),
+    el('span', { className: 'bulk-sep' }),
+    el('button', { type: 'button', className: 'btn-quiet', onclick: () => { selected.clear(); render(); } }, 'Clear')
   );
+}
+
+// Label chips for a popover; pressed when every target card has the label.
+function labelPickerFor(getCards, onToggle) {
+  const wrap = el('div', {});
+  const draw = () => {
+    const cards = getCards();
+    const labels = board().labels;
+    wrap.replaceChildren(
+      el('div', { className: 'field-label', textContent: 'Labels' }),
+      labels.length ? el('div', { className: 'chip-picker' }, ...labels.map((l) => labelChip(l,
+        cards.length > 0 && cards.every((c) => c.labels.includes(l.id)),
+        () => { onToggle(l.id); draw(); }))) : el('p', { className: 'muted small', textContent: 'This board has no labels yet.' })
+    );
+  };
+  draw();
+  return wrap;
+}
+
+function labelChip(l, pressed, onclick) {
+  const dot = el('span', { className: 'dot' });
+  dot.style.background = l.color;
+  return el('button', { type: 'button', className: 'chip', ariaPressed: String(pressed), onclick },
+    dot, l.name ? l.name : el('span', { className: 'unnamed', textContent: 'Unnamed' }));
+}
+
+/* ---------- Filter popover ---------- */
+
+function openFilter() {
+  const btn = $('filter-btn');
+  const pop = openPopover(btn, el('div', {}), 'filter-pop');
+  const seg = (options, current, onPick) => el('div', { className: 'seg' }, ...options.map(([value, name]) => el('button', {
+    type: 'button', textContent: name, ariaPressed: String(current === value), onclick: () => onPick(value),
+  })));
+  const draw = () => {
+    const labels = board().labels;
+    pop.replaceChildren(
+      // Pressed label chips filter to cards that have any of them.
+      el('div', {},
+        el('div', { className: 'field-label', textContent: 'Labels' }),
+        labels.length ? el('div', { className: 'chip-picker' }, ...labels.map((l) => labelChip(l, filter.labels.includes(l.id), () => {
+          filter.labels = filter.labels.includes(l.id) ? filter.labels.filter((x) => x !== l.id) : [...filter.labels, l.id];
+          update();
+        }))) : el('p', { className: 'muted small', textContent: 'This board has no labels yet.' })),
+      el('div', {}, el('div', { className: 'field-label', textContent: 'Importance' }),
+        seg([[0, 'Any'], [1, 'Low+'], [2, 'Medium+'], [3, 'High+'], [4, 'Critical']], filter.minImportance,
+          (v) => { filter.minImportance = v; update(); })),
+      el('div', {}, el('div', { className: 'field-label', textContent: 'Due' }),
+        seg([['', 'Any'], ['overdue', 'Overdue'], ['today', 'Today'], ['week', 'Next 7 days'], ['none', 'No date']], filter.due,
+          (v) => { filter.due = v; update(); })),
+      filterCount(filter) ? el('button', { type: 'button', className: 'link-btn', textContent: 'Clear all filters', onclick: clearFilters }) : ''
+    );
+  };
+  const update = () => { render(); draw(); };
+  draw();
 }
 
 /* ---------- Card dialog ---------- */
 
 function openCard(id) {
   openCardId = id;
-  const { card } = findCard(board(), id);
+  fillCardDialog();
+  $('card-dialog').showModal();
+  autosize($('card-title'));
+  $('card-title').focus();
+}
+
+const currentCard = () => findCard(board(), openCardId);
+const autosize = (t) => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
+
+function fillCardDialog() {
+  const { card, col } = currentCard();
   $('card-title').value = card.title;
   $('card-desc').value = card.desc;
   $('card-due').value = card.due;
+  $('clear-due').hidden = !card.due;
+  $('card-where').textContent = `In ${col.name}, on ${board().name}`;
+  $('card-list').replaceChildren(...board().columns.map((c) => el('option', { value: c.id, textContent: c.name, selected: c === col })));
   renderImportancePicker(card);
-  renderLabelPicker(card);
+  renderCardLabels(card);
   renderChecklist(card);
-  $('card-dialog').showModal();
 }
-
-const currentCard = () => findCard(board(), openCardId)?.card;
 
 function renderImportancePicker(card) {
-  $('card-importance').replaceChildren(...IMPORTANCE.map((imp, i) => {
-    const b = el('button', {
-      type: 'button',
-      textContent: imp.name,
-      ariaPressed: String(card.importance === i),
-      onclick: () => { card.importance = i; renderImportancePicker(card); save(); render(); },
-    });
-    if (imp.color) b.style.setProperty('--imp', imp.color);
-    return b;
-  }));
+  $('card-importance').replaceChildren(...IMPORTANCE.map((name, i) => el('button', {
+    type: 'button',
+    className: `imp imp-${i}`,
+    ariaPressed: String(card.importance === i),
+    onclick: () => { card.importance = i; renderImportancePicker(card); commit(); render(); },
+  }, impGlyph(i), name)));
 }
 
-function renderLabelPicker(card) {
-  $('card-labels').replaceChildren(...board().labels.map((l) => {
-    const b = el('button', {
-      type: 'button',
-      className: 'label-toggle',
-      textContent: l.name || ' ',
-      title: l.name || 'Unnamed label',
-      ariaLabel: `Label ${l.name || l.color}`,
-      ariaPressed: String(card.labels.includes(l.id)),
-      onclick: () => {
-        card.labels = card.labels.includes(l.id) ? card.labels.filter((x) => x !== l.id) : [...card.labels, l.id];
-        renderLabelPicker(card);
-        save(); render();
-      },
-    });
-    b.style.background = l.color;
-    return b;
-  }));
+function renderCardLabels(card) {
+  const labels = board().labels;
+  $('card-labels').replaceChildren(...labels.map((l) => labelChip(l, card.labels.includes(l.id), () => {
+    card.labels = card.labels.includes(l.id) ? card.labels.filter((x) => x !== l.id) : [...card.labels, l.id];
+    renderCardLabels(card);
+    commit();
+    render();
+  })), el('button', { type: 'button', className: 'link-btn', textContent: labels.length ? 'Edit labels' : 'Create labels', onclick: openLabels }));
 }
 
 function renderChecklist(card) {
   const done = card.checklist.filter((i) => i.done).length;
-  $('check-progress').textContent = card.checklist.length ? `(${done}/${card.checklist.length})` : '';
+  const total = card.checklist.length;
+  $('check-progress').textContent = total ? `${done} of ${total}` : '';
+  $('check-meter').hidden = !total;
+  $('check-meter').firstElementChild.style.width = total ? (done / total) * 100 + '%' : '0';
   $('checklist').replaceChildren(...card.checklist.map((item) => {
-    const update = () => { save(); renderChecklist(card); render(); };
+    const update = (opts) => { commit(opts); renderChecklist(card); render(); };
     return el('li', { className: item.done ? 'done' : '' },
-      el('input', { type: 'checkbox', checked: item.done, ariaLabel: 'Done',
+      el('input', { type: 'checkbox', checked: item.done, ariaLabel: `Done: ${item.text}`,
         onchange: (e) => { item.done = e.target.checked; update(); } }),
       el('input', { type: 'text', value: item.text, ariaLabel: 'Checklist item',
-        onchange: (e) => { item.text = e.target.value; update(); } }),
-      el('button', { type: 'button', className: 'ghost danger', textContent: '✕', ariaLabel: 'Remove item',
-        onclick: () => { card.checklist = card.checklist.filter((i) => i !== item); update(); } })
+        oninput: (e) => { item.text = e.target.value; commit({ coalesce: true }); render(); } }),
+      el('button', { type: 'button', className: 'btn-icon', ariaLabel: `Remove ${item.text}`,
+        onclick: () => { card.checklist = card.checklist.filter((i) => i !== item); update(); } }, icon('x'))
     );
   }));
 }
 
-function bindDialog() {
+function bindCardDialog() {
   const field = (id, key) => {
-    $(id).oninput = () => {
-      const card = currentCard();
-      if (!card) return;
-      card[key] = $(id).value;
-      save(); render();
-    };
+    $(id).addEventListener('input', () => {
+      const found = currentCard();
+      if (!found) return;
+      found.card[key] = $(id).value;
+      commit({ coalesce: true });
+      render();
+    });
   };
   field('card-title', 'title');
   field('card-desc', 'desc');
-  field('card-due', 'due');
+  $('card-title').addEventListener('input', () => autosize($('card-title')));
+  $('card-title').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('card-desc').focus(); } });
+
+  $('card-due').onchange = () => {
+    currentCard().card.due = $('card-due').value;
+    $('clear-due').hidden = !$('card-due').value;
+    commit();
+    render();
+  };
+  $('clear-due').onclick = () => { $('card-due').value = ''; $('card-due').onchange(); };
+
+  $('card-list').onchange = () => {
+    const toCol = board().columns.find((c) => c.id === $('card-list').value);
+    moveCard(board(), openCardId, toCol.id, toCol.cards.length);
+    commit();
+    render();
+    $('card-where').textContent = `In ${toCol.name}, on ${board().name}`;
+  };
 
   $('new-check').onkeydown = (e) => {
     if (e.key !== 'Enter') return;
-    e.preventDefault(); // Enter would otherwise submit and close the dialog
+    e.preventDefault();
     const text = e.target.value.trim();
-    const card = currentCard();
-    if (!text || !card) return;
+    if (!text) return;
+    const { card } = currentCard();
     card.checklist.push({ text, done: false });
     e.target.value = '';
-    save(); renderChecklist(card); render();
+    commit();
+    renderChecklist(card);
+    render();
   };
 
-  $('delete-card').onclick = () => {
-    const found = findCard(board(), openCardId);
-    if (!found || !confirm(`Delete card "${found.card.title}"?`)) return;
-    found.col.cards.splice(found.index, 1);
+  $('archive-card').onclick = () => {
+    const { card } = currentCard();
     $('card-dialog').close();
-    save(); render();
+    archiveCards([card]);
   };
+
+  $('card-dialog').addEventListener('close', () => {
+    const found = currentCard();
+    if (found && !found.card.title.trim()) { found.card.title = 'Untitled card'; commit(); render(); }
+    document.querySelector(`.card[data-id="${openCardId}"] .card-open`)?.focus();
+    openCardId = null;
+  });
+
+  for (const btn of document.querySelectorAll('[data-close]')) btn.onclick = () => btn.closest('dialog').close();
 }
 
 /* ---------- Labels dialog ---------- */
 
+function openLabels() {
+  renderLabelList();
+  $('labels-dialog').showModal();
+}
+
 function renderLabelList() {
   const labels = board().labels;
+  if (!labels.length) {
+    $('label-list').replaceChildren(el('li', { className: 'archive-empty' }, 'No labels yet. Add one to start grouping cards.'));
+    return;
+  }
+  const after = () => { commit(); renderLabelList(); render(); if (openCardId) renderCardLabels(currentCard().card); };
+
   $('label-list').replaceChildren(...labels.map((l, i) => {
     const swatch = el('button', {
       type: 'button',
-      className: 'color-dot',
-      ariaLabel: `Color for label ${l.name}`,
-      onclick: () => openSwatches(swatch, l.color, false, (c) => { l.color = c; save(); renderLabelList(); render(); }),
+      className: 'label-swatch',
+      ariaLabel: `Change color of ${l.name || 'unnamed label'}`,
+      ariaHasPopup: 'true',
+      onclick: () => openPopover(swatch, swatchRow(l.color, false, (c) => { l.color = c; closePopover(); after(); })),
     });
     swatch.style.background = l.color;
 
+    const name = el('input', {
+      value: l.name,
+      placeholder: 'Name this label',
+      ariaLabel: 'Label name. Alt+Up or Alt+Down to reorder.',
+      oninput: (e) => { l.name = e.target.value; commit({ coalesce: true }); render(); },
+      onkeydown: (e) => {
+        if (!e.altKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+        e.preventDefault();
+        const to = e.key === 'ArrowUp' ? i - 1 : i + 2;
+        if (to < 0 || to > labels.length) return;
+        moveItem(labels, i, to);
+        after();
+        $('label-list').querySelectorAll('input')[labels.indexOf(l)].focus();
+      },
+    });
+
     const li = el('li', { draggable: true },
-      el('span', { className: 'grip', textContent: '⠿', title: 'Drag to reorder' }),
+      el('span', { className: 'grip', title: 'Drag to reorder' }, icon('grip')),
       swatch,
-      el('input', {
-        value: l.name,
-        placeholder: 'Unnamed',
-        ariaLabel: 'Label name',
-        onchange: (e) => { l.name = e.target.value; save(); render(); },
-      }),
+      name,
       el('button', {
         type: 'button',
-        className: 'ghost danger',
-        textContent: '✕',
-        ariaLabel: `Delete label ${l.name}`,
-        onclick: () => {
-          const used = allCards().filter((c) => c.labels.includes(l.id)).length;
-          if (used && !confirm(`Remove "${l.name || 'this label'}" from ${used} card(s)?`)) return;
+        className: 'btn-icon',
+        ariaLabel: `Delete label ${l.name || 'unnamed'}`,
+        onclick: async () => {
+          const used = activeCards().filter((c) => c.labels.includes(l.id)).length;
+          if (used && !(await confirmDialog({
+            title: `Delete label “${l.name || 'Unnamed'}”?`,
+            body: `It will be removed from ${plural(used, 'card')}. You can undo this with Ctrl+Z.`,
+            confirmText: 'Delete label',
+          }))) return;
           board().labels = labels.filter((x) => x !== l);
-          for (const c of allCards()) c.labels = c.labels.filter((x) => x !== l.id);
-          save(); renderLabelList(); render();
+          for (const col of board().columns) for (const c of col.cards) c.labels = c.labels.filter((x) => x !== l.id);
+          filter.labels = filter.labels.filter((x) => x !== l.id);
+          after();
         },
-      })
+      }, icon('trash'))
     );
-    li.ondragstart = (e) => e.dataTransfer.setData('application/x-label', String(i));
-    li.ondragover = (e) => { if (e.dataTransfer.types.includes('application/x-label')) e.preventDefault(); };
+    const half = (e) => { const r = li.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
+    li.ondragstart = (e) => e.dataTransfer.setData(LABEL_TYPE, String(i));
+    li.ondragover = (e) => {
+      if (!e.dataTransfer.types.includes(LABEL_TYPE)) return;
+      e.preventDefault();
+      li.classList.toggle('drop-after', half(e));
+      li.classList.toggle('drop-before', !half(e));
+    };
+    li.ondragleave = () => li.classList.remove('drop-after', 'drop-before');
     li.ondrop = (e) => {
       e.preventDefault();
-      const from = Number(e.dataTransfer.getData('application/x-label'));
-      const r = li.getBoundingClientRect();
-      moveItem(labels, from, e.clientY > r.top + r.height / 2 ? i + 1 : i);
-      save(); renderLabelList(); render();
+      moveItem(labels, Number(e.dataTransfer.getData(LABEL_TYPE)), half(e) ? i + 1 : i);
+      after();
     };
     return li;
   }));
 }
 
 function bindLabels() {
-  $('edit-labels').onclick = () => { renderLabelList(); $('labels-dialog').showModal(); };
+  $('labels-btn').onclick = openLabels;
   $('add-label').onclick = () => {
     const b = board();
     b.labels.push(newLabel('', PALETTE[b.labels.length % PALETTE.length]));
-    save(); renderLabelList(); render();
-    $('label-list').querySelector('li:last-child input').focus();
+    commit();
+    renderLabelList();
+    render();
+    [...$('label-list').querySelectorAll('input')].at(-1).focus();
   };
 }
 
-/* ---------- Boards ---------- */
+/* ---------- Boards and header ---------- */
 
 function bindBoards() {
   $('add-board').onclick = () => {
-    const b = newBoard('New board');
+    const b = newBoard('Untitled board');
     state.boards.push(b);
-    state.activeId = b.id;
-    selected.clear();
-    save(); render();
+    switchBoard(b.id);
     $('board-name').select();
   };
-  $('board-name').onchange = (e) => { board().name = e.target.value; save(); renderSidebar(); };
-  $('delete-board').onclick = () => {
-    if (!confirm(`Delete board "${board().name}" and all its cards?`)) return;
-    state.boards = state.boards.filter((b) => b.id !== state.activeId);
-    if (!state.boards.length) state.boards.push(newBoard('My Board'));
-    state.activeId = state.boards[0].id;
-    selected.clear();
-    save(); render();
+  $('board-name').oninput = (e) => { board().name = e.target.value; commit({ coalesce: true }); renderSidebar(); };
+  $('board-name').onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); };
+  $('board-name').onblur = () => { if (!board().name.trim()) { board().name = 'Untitled board'; commit(); render(); } };
+
+  $('board-menu-btn').onclick = () => openPopover($('board-menu-btn'), el('div', {},
+    el('button', { type: 'button', className: 'menu-item', textContent: 'Rename board', onclick: () => { closePopover(); $('board-name').select(); } }),
+    el('div', { className: 'menu-sep' }),
+    el('button', {
+      type: 'button',
+      className: 'menu-item danger',
+      textContent: 'Delete board',
+      onclick: async () => {
+        closePopover();
+        const b = board();
+        if (!(await confirmDialog({
+          title: `Delete “${b.name}”?`,
+          body: `All ${plural(b.columns.length, 'list')} and ${plural(b.columns.flatMap((c) => c.cards).length, 'card')} on it will be deleted. You can undo this with Ctrl+Z.`,
+          confirmText: 'Delete board',
+        }))) return;
+        state.boards = state.boards.filter((x) => x !== b);
+        if (!state.boards.length) state.boards.push(newBoard('My board'));
+        switchBoard(state.boards[0].id);
+        toast(`Deleted board “${b.name}”`, { action: undoAction });
+      },
+    })
+  ));
+
+  $('archive-btn').onclick = () => { renderArchiveList(); $('archive-dialog').showModal(); };
+  $('filter-btn').onclick = openFilter;
+  $('show-help').onclick = () => $('help-dialog').showModal();
+
+  $('search').oninput = (e) => { filter.text = e.target.value; render(); };
+  $('search').onkeydown = (e) => {
+    if (e.key === 'Escape') { e.target.value = ''; filter.text = ''; render(); e.target.blur(); }
+    if (e.key === 'Enter' || e.key === 'ArrowDown') document.querySelector('.card-open')?.focus();
   };
+}
+
+/* ---------- Global keyboard ---------- */
+
+function bindKeys() {
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && selected.size && !document.querySelector('dialog[open]')) {
-      selected.clear();
-      render();
+    if (document.querySelector('dialog[open]')) return;
+    const inField = e.target.matches('input, textarea, select');
+    const ctrl = e.ctrlKey || e.metaKey;
+
+    if (ctrl && !inField && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+    if (ctrl && !inField && e.key === 'y') { e.preventDefault(); redo(); return; }
+    if (inField || ctrl || e.altKey) return;
+
+    if (e.key === '/') { e.preventDefault(); $('search').focus(); }
+    else if (e.key === '?') { e.preventDefault(); $('help-dialog').showModal(); }
+    else if (e.key === 'n' || e.key === 'N') {
+      e.preventDefault();
+      const colId = e.target.closest?.('.column')?.dataset.id || board().columns[0]?.id;
+      if (colId) openComposer(colId);
+    } else if (e.key === 'Escape') {
+      if (selected.size) { selected.clear(); render(); }
+      else if (filterCount(filter)) clearFilters();
     }
   });
 }
 
+/* ---------- Due date reminders ---------- */
+
+function checkReminders() {
+  const t = today();
+  if (state.settings.lastReminder === t) return;
+  const { overdue, dueToday } = dueSummary(state.boards, t);
+  state.settings.lastReminder = t;
+  persist();
+  if (!overdue && !dueToday) return;
+  const parts = [dueToday && `${plural(dueToday, 'card')} due today`, overdue && `${plural(overdue, 'card')} overdue`].filter(Boolean);
+  const n = new Notification('Kanban', { body: parts.join(', ') + '.' });
+  n.onclick = () => {
+    window.storage.focus();
+    filter = { ...emptyFilter(), due: overdue ? 'overdue' : 'today' };
+    render();
+  };
+}
+
+/* ---------- Start ---------- */
+
 (async function init() {
-  state = await window.storage.load();
+  let res;
+  try {
+    res = await window.storage.load();
+  } catch (err) {
+    $('rows').replaceChildren(el('div', { className: 'state-msg' },
+      el('p', { textContent: `Your boards could not be opened: ${err.message}` }),
+      el('button', { type: 'button', className: 'btn-primary', textContent: 'Try again', onclick: () => location.reload() })));
+    return;
+  }
+  state = res.data;
   if (!state) {
-    const b = newBoard('My Board');
+    const b = newBoard('My board');
     state = { boards: [b], activeId: b.id };
   }
   migrate(state);
+  if (!board()) state.activeId = state.boards[0].id;
+  window.storage.setTheme(state.settings.theme);
+  lastSnapshot = snapshot();
+
   bindBoards();
-  bindDialog();
+  bindCardDialog();
   bindLabels();
+  bindKeys();
   render();
+  if (res.error) toast(res.error, { error: true });
+
   $('version').textContent = 'v' + (await window.storage.version());
+  setTimeout(checkReminders, 3000);
+  setInterval(checkReminders, 15 * 60 * 1000); // catches the date changing while the app stays open
 })();

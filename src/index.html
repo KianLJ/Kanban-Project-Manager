@@ -2,68 +2,179 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:">
   <title>Kanban Project Manager</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- Icon set drawn for this app: one glyph per real function, nothing decorative. -->
+  <svg class="sprite" aria-hidden="true">
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="M10.2 10.2 13.5 13.5"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"/></symbol>
+    <symbol id="i-tag" viewBox="0 0 16 16"><path d="M2.5 2.5h5.2l5.8 5.8-5.2 5.2-5.8-5.8z"/><circle cx="5.4" cy="5.4" r=".9"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 16 16"><path d="M2.5 3h11v3h-11zM3.5 6v7h9V6M6.5 8.75h3"/></symbol>
+    <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.1" class="fill"/><circle cx="8" cy="8" r="1.1" class="fill"/><circle cx="12.5" cy="8" r="1.1" class="fill"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+    <symbol id="i-cal" viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M2.5 6.75h11M5.5 2v3M10.5 2v3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="m5.2 8.2 1.9 1.9 3.8-4.2"/></symbol>
+    <symbol id="i-notes" viewBox="0 0 16 16"><path d="M3 4.5h10M3 8h10M3 11.5h6"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 16 16"><g class="fill"><circle cx="6" cy="4" r="1"/><circle cx="10" cy="4" r="1"/><circle cx="6" cy="8" r="1"/><circle cx="10" cy="8" r="1"/><circle cx="6" cy="12" r="1"/><circle cx="10" cy="12" r="1"/></g></symbol>
+    <symbol id="i-undo" viewBox="0 0 16 16"><path d="M5.5 3.5 2.5 6.5l3 3M2.5 6.5h7a3.5 3.5 0 0 1 0 7H7"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 9h6.6l.7-9"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.75"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 16 16"><path d="M12.8 10.2A5.25 5.25 0 0 1 5.8 3.2a5.25 5.25 0 1 0 7 7z"/></symbol>
+    <symbol id="i-system" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="8" rx="1.25"/><path d="M6 13.5h4M8 11v2.5"/></symbol>
+    <symbol id="i-select" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path class="tick" d="m5.6 8.1 1.7 1.7 3.1-3.4"/></symbol>
+  </svg>
+
   <aside class="sidebar">
-    <h1>Boards</h1>
-    <ul id="board-list"></ul>
-    <button id="add-board" class="ghost">+ New board</button>
-    <small id="version" class="version"></small>
+    <div class="brand drag">Kanban</div>
+    <nav aria-labelledby="boards-heading">
+      <h2 id="boards-heading" class="sidebar-heading">Boards</h2>
+      <ul id="board-list" class="board-list"></ul>
+    </nav>
+    <button id="add-board" class="btn-quiet add-board" type="button">
+      <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>New board
+    </button>
+    <div class="sidebar-foot">
+      <div id="theme-switch" class="theme-switch" role="group" aria-label="Theme"></div>
+      <div class="foot-row">
+        <button id="show-help" class="link-btn" type="button">Keyboard shortcuts</button>
+        <small id="version" class="version"></small>
+      </div>
+    </div>
   </aside>
 
   <main>
-    <header class="board-header">
-      <input id="board-name" aria-label="Board name">
-      <button id="edit-labels" class="ghost">Labels</button>
-      <button id="delete-board" class="ghost danger">Delete board</button>
+    <header class="board-header drag">
+      <h1 class="board-title"><input id="board-name" class="no-drag" aria-label="Board name" spellcheck="false"></h1>
+      <div class="toolbar no-drag">
+        <label class="search">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <span class="sr-only">Search cards</span>
+          <input id="search" type="search" placeholder="Search cards" autocomplete="off">
+          <kbd>/</kbd>
+        </label>
+        <button id="filter-btn" class="btn-quiet" type="button" aria-haspopup="true">
+          <svg class="icon" aria-hidden="true"><use href="#i-filter"/></svg>Filter<span id="filter-count" class="count-pill" hidden></span>
+        </button>
+        <button id="labels-btn" class="btn-quiet" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-tag"/></svg>Labels
+        </button>
+        <button id="archive-btn" class="btn-quiet" type="button">
+          <svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>Archive
+        </button>
+        <button id="board-menu-btn" class="btn-icon" type="button" aria-label="Board options" aria-haspopup="true">
+          <svg class="icon" aria-hidden="true"><use href="#i-more"/></svg>
+        </button>
+      </div>
     </header>
-    <div id="rows" class="rows"></div>
+    <div id="filter-summary" class="filter-summary" hidden></div>
+    <div id="rows" class="rows"><p class="state-msg">Loading your boards…</p></div>
     <div id="bulk-bar" class="bulk-bar" hidden></div>
   </main>
 
-  <dialog id="card-dialog">
-    <form method="dialog" class="card-form">
-      <input id="card-title" aria-label="Card title" placeholder="Title">
-      <label>Description
-        <textarea id="card-desc" rows="5"></textarea>
-      </label>
-      <fieldset>
-        <legend>Importance</legend>
-        <div id="card-importance" class="segmented"></div>
-      </fieldset>
-      <fieldset>
-        <legend>Labels</legend>
-        <div id="card-labels" class="label-picker"></div>
-      </fieldset>
-      <label>Due date
-        <input id="card-due" type="date">
-      </label>
-      <fieldset>
-        <legend>Checklist <span id="check-progress"></span></legend>
-        <ul id="checklist"></ul>
-        <input id="new-check" placeholder="Add item, press Enter" aria-label="New checklist item">
-      </fieldset>
-      <div class="dialog-actions">
-        <button type="button" id="delete-card" class="ghost danger">Delete card</button>
-        <button value="close" class="primary">Done</button>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="card-dialog" class="card-dialog" aria-labelledby="card-title">
+    <div class="dialog-head">
+      <textarea id="card-title" class="card-title-input" rows="1" aria-label="Card title" spellcheck="false"></textarea>
+      <button type="button" class="btn-icon" data-close aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </div>
+    <p id="card-where" class="card-where"></p>
+    <div class="card-body">
+      <div class="card-main">
+        <label class="field">
+          <span class="field-label">Notes</span>
+          <textarea id="card-desc" rows="6" placeholder="Add details, links, or context"></textarea>
+        </label>
+        <section class="field" aria-labelledby="checklist-heading">
+          <div class="field-label-row">
+            <h3 id="checklist-heading" class="field-label">Checklist</h3>
+            <span id="check-progress" class="muted"></span>
+          </div>
+          <div id="check-meter" class="meter" hidden><span></span></div>
+          <ul id="checklist" class="checklist"></ul>
+          <label class="sr-only" for="new-check">New checklist item</label>
+          <input id="new-check" placeholder="Add an item and press Enter">
+        </section>
       </div>
-    </form>
+      <div class="card-side">
+        <section class="field" aria-labelledby="imp-heading">
+          <h3 id="imp-heading" class="field-label">Importance</h3>
+          <div id="card-importance" class="importance-picker" role="group" aria-labelledby="imp-heading"></div>
+        </section>
+        <section class="field" aria-labelledby="labels-heading">
+          <h3 id="labels-heading" class="field-label">Labels</h3>
+          <div id="card-labels" class="chip-picker"></div>
+        </section>
+        <div class="field">
+          <label class="field-label" for="card-due">Due date</label>
+          <div class="due-row">
+            <input id="card-due" type="date">
+            <button id="clear-due" type="button" class="link-btn">Clear</button>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="card-list">List</label>
+          <select id="card-list"></select>
+        </div>
+        <button id="archive-card" type="button" class="btn-quiet side-action">
+          <svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>Archive card
+        </button>
+        <p class="muted small">Changes save as you type.</p>
+      </div>
+    </div>
   </dialog>
 
-  <dialog id="labels-dialog">
-    <form method="dialog" class="card-form">
-      <h2>Labels</h2>
-      <p class="hint">Drag to reorder. Cards show labels in this order.</p>
-      <ul id="label-list" class="label-list"></ul>
-      <button type="button" id="add-label" class="ghost">+ Add label</button>
-      <div class="dialog-actions">
-        <span></span>
-        <button value="close" class="primary">Done</button>
-      </div>
-    </form>
+  <dialog id="labels-dialog" class="small-dialog" aria-labelledby="labels-title">
+    <div class="dialog-head">
+      <h2 id="labels-title">Labels</h2>
+      <button type="button" class="btn-icon" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="muted">Drag to reorder. Cards show labels in this order.</p>
+    <ul id="label-list" class="label-list"></ul>
+    <button type="button" id="add-label" class="btn-quiet"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>Add label</button>
+  </dialog>
+
+  <dialog id="archive-dialog" class="small-dialog" aria-labelledby="archive-title">
+    <div class="dialog-head">
+      <h2 id="archive-title">Archived cards</h2>
+      <button type="button" class="btn-icon" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <ul id="archive-list" class="archive-list"></ul>
+  </dialog>
+
+  <dialog id="help-dialog" class="small-dialog" aria-labelledby="help-title">
+    <div class="dialog-head">
+      <h2 id="help-title">Keyboard shortcuts</h2>
+      <button type="button" class="btn-icon" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <dl class="shortcuts">
+      <dt><kbd>N</kbd></dt><dd>Add a card to the current list</dd>
+      <dt><kbd>/</kbd></dt><dd>Search cards</dd>
+      <dt><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd></dt><dd>Move between cards</dd>
+      <dt><kbd>Alt</kbd> + arrows</dt><dd>Move the focused card</dd>
+      <dt><kbd>Enter</kbd></dt><dd>Open the focused card</dd>
+      <dt><kbd>Space</kbd> or <kbd>Ctrl</kbd> + click</dt><dd>Select cards to edit together</dd>
+      <dt><kbd>Delete</kbd></dt><dd>Archive the focused or selected cards</dd>
+      <dt><kbd>Ctrl</kbd> + <kbd>Z</kbd></dt><dd>Undo</dd>
+      <dt><kbd>Ctrl</kbd> + <kbd>Y</kbd></dt><dd>Redo</dd>
+      <dt><kbd>Esc</kbd></dt><dd>Clear selection, search, or close</dd>
+      <dt><kbd>?</kbd></dt><dd>Show this list</dd>
+    </dl>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="small-dialog confirm" aria-labelledby="confirm-title">
+    <h2 id="confirm-title"></h2>
+    <p id="confirm-body" class="muted"></p>
+    <div class="dialog-actions">
+      <button type="button" id="confirm-cancel" class="btn-quiet">Cancel</button>
+      <button type="button" id="confirm-ok" class="btn-danger"></button>
+    </div>
   </dialog>
 
   <script src="store.js"></script>

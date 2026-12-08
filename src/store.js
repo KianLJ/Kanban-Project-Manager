@@ -4,13 +4,7 @@ const uid = () => Math.random().toString(36).slice(2, 10);
 const PALETTE = ['#e5534b', '#d4a72c', '#57ab5a', '#4d9de0', '#986ee2', '#e275ad', '#3fb5b0', '#8b949e'];
 
 // Index = card.importance. Separate from labels on purpose.
-const IMPORTANCE = [
-  { name: 'None', color: '' },
-  { name: 'Low', color: '#4d9de0' },
-  { name: 'Medium', color: '#d4a72c' },
-  { name: 'High', color: '#e0823d' },
-  { name: 'Critical', color: '#e5534b' },
-];
+const IMPORTANCE = ['None', 'Low', 'Medium', 'High', 'Critical'];
 
 const newLabel = (name, color) => ({ id: uid(), name, color });
 
@@ -28,11 +22,12 @@ function newColumn(name, row = 0) {
 }
 
 function newCard(title) {
-  return { id: uid(), title, desc: '', labels: [], importance: 0, due: '', checklist: [] };
+  return { id: uid(), title, desc: '', labels: [], importance: 0, due: '', checklist: [], archived: false };
 }
 
 // Upgrade data saved by older versions. Safe to run on already-current data.
 function migrate(state) {
+  state.settings = { theme: 'system', lastReminder: '', ...state.settings };
   for (const board of state.boards) {
     if (!board.labels) {
       // v0.1/v0.2 stored label colors directly on cards; turn each color into a board label.
@@ -54,7 +49,10 @@ function migrate(state) {
     for (const col of board.columns) {
       col.color ??= '';
       col.row ??= 0;
-      for (const card of col.cards) card.importance ??= 0;
+      for (const card of col.cards) {
+        card.importance ??= 0;
+        card.archived ??= false;
+      }
     }
   }
   return state;
@@ -123,12 +121,84 @@ function moveItem(list, from, to) {
   list.splice(from < to ? to - 1 : to, 0, item);
 }
 
-// today is 'YYYY-MM-DD'; string compare works for ISO dates.
+// Dates are 'YYYY-MM-DD'; string compare works for ISO dates.
 const isOverdue = (due, today) => Boolean(due) && due < today;
+
+function addDays(iso, n) {
+  const d = new Date(iso + 'T00:00:00');
+  d.setDate(d.getDate() + n);
+  return d.toLocaleDateString('en-CA');
+}
+
+// 'overdue' | 'today' | 'soon' (next 2 days) | '' for no date or later.
+function dueStatus(due, today) {
+  if (!due) return '';
+  if (due < today) return 'overdue';
+  if (due === today) return 'today';
+  return due <= addDays(today, 2) ? 'soon' : '';
+}
+
+const emptyFilter = () => ({ text: '', labels: [], minImportance: 0, due: '' });
+
+const filterCount = (f) =>
+  (f.text.trim() ? 1 : 0) + (f.labels.length ? 1 : 0) + (f.minImportance ? 1 : 0) + (f.due ? 1 : 0);
+
+// f.labels matches cards with any of the chosen labels. f.due: '', overdue, today, week, none.
+function matchesFilter(card, f, today) {
+  const text = f.text.trim().toLowerCase();
+  if (text && !(card.title + '\n' + card.desc).toLowerCase().includes(text)) return false;
+  if (f.labels.length && !f.labels.some((l) => card.labels.includes(l))) return false;
+  if (card.importance < f.minImportance) return false;
+  if (f.due === 'overdue' && !isOverdue(card.due, today)) return false;
+  if (f.due === 'today' && card.due !== today) return false;
+  if (f.due === 'week' && !(card.due && card.due <= addDays(today, 7))) return false;
+  if (f.due === 'none' && card.due) return false;
+  return true;
+}
+
+// Undo/redo over serialized snapshots.
+function createHistory(limit = 100) {
+  const undo = [];
+  const redo = [];
+  return {
+    record(snapshot) {
+      undo.push(snapshot);
+      if (undo.length > limit) undo.shift();
+      redo.length = 0;
+    },
+    undo(current) {
+      if (!undo.length) return null;
+      redo.push(current);
+      return undo.pop();
+    },
+    redo(current) {
+      if (!redo.length) return null;
+      undo.push(current);
+      return redo.pop();
+    },
+  };
+}
+
+// Count non-archived cards due today or overdue, across all boards.
+function dueSummary(boards, today) {
+  let overdue = 0;
+  let dueToday = 0;
+  for (const b of boards) {
+    for (const col of b.columns) {
+      for (const c of col.cards) {
+        if (c.archived) continue;
+        if (isOverdue(c.due, today)) overdue++;
+        else if (c.due === today) dueToday++;
+      }
+    }
+  }
+  return { overdue, dueToday };
+}
 
 if (typeof module !== 'undefined') {
   module.exports = {
     PALETTE, IMPORTANCE, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard,
-    rowsOf, moveColumn, compactRows, toggleLabelOnCards, moveItem, isOverdue,
+    rowsOf, moveColumn, compactRows, toggleLabelOnCards, moveItem, isOverdue, addDays, dueStatus,
+    emptyFilter, filterCount, matchesFilter, createHistory, dueSummary,
   };
 }

@@ -1,22 +1,26 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
 
 const dataFile = () => path.join(app.getPath('userData'), 'data.json');
 
+// Title bar buttons are drawn by Windows; keep their colors in step with the app theme.
+const overlay = () => (nativeTheme.shouldUseDarkColors
+  ? { color: '#1b1c1f', symbolColor: '#c9cbd1', height: 48 }
+  : { color: '#efeeea', symbolColor: '#3a3c42', height: 48 });
+
 ipcMain.handle('load', () => {
   try {
-    return JSON.parse(fs.readFileSync(dataFile(), 'utf8'));
+    return { data: JSON.parse(fs.readFileSync(dataFile(), 'utf8')) };
   } catch (err) {
-    if (err.code === 'ENOENT') return null;
+    if (err.code === 'ENOENT') return { data: null };
     // Keep the unreadable file so a bad parse never wipes the user's boards.
-    fs.copyFileSync(dataFile(), dataFile() + '.corrupt-' + Date.now());
-    return null;
+    const backup = dataFile() + '.corrupt-' + Date.now();
+    fs.copyFileSync(dataFile(), backup);
+    return { data: null, error: `Your saved boards could not be read. The file was kept as ${backup}` };
   }
 });
-
-ipcMain.handle('version', () => app.getVersion());
 
 ipcMain.handle('save', (_e, data) => {
   // Write to a temp file then rename, so a crash mid-write cannot truncate data.json.
@@ -25,15 +29,33 @@ ipcMain.handle('save', (_e, data) => {
   fs.renameSync(tmp, dataFile());
 });
 
+ipcMain.handle('version', () => app.getVersion());
+
+ipcMain.handle('set-theme', (_e, mode) => {
+  nativeTheme.themeSource = ['light', 'dark'].includes(mode) ? mode : 'system';
+});
+
+ipcMain.handle('focus', (e) => {
+  const win = BrowserWindow.fromWebContents(e.sender);
+  if (win.isMinimized()) win.restore();
+  win.focus();
+});
+
+app.setAppUserModelId('local.kanban.projectmanager'); // needed for Windows notifications
+
 app.whenReady().then(() => {
   const win = new BrowserWindow({
-    width: 1300,
-    height: 820,
-    backgroundColor: '#15171c',
-    autoHideMenuBar: true,
+    width: 1320,
+    height: 840,
+    minWidth: 960,
+    minHeight: 600,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#17181a' : '#f7f6f3',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: overlay(),
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   });
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
+  nativeTheme.on('updated', () => win.setTitleBarOverlay(overlay()));
 
   // Checks GitHub Releases, downloads in the background, installs on next quit.
   // Errors (offline, no release yet) are logged only, so the app still opens.

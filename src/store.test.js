@@ -2,7 +2,56 @@ const test = require('node:test');
 const assert = require('node:assert');
 const {
   newBoard, newCard, newColumn, moveCard, isOverdue, migrate, rowsOf, moveColumn, toggleLabelOnCards, moveItem,
+  dueStatus, emptyFilter, filterCount, matchesFilter, createHistory, dueSummary,
 } = require('./store.js');
+
+test('dueStatus', () => {
+  assert.strictEqual(dueStatus('2026-03-01', '2026-03-02'), 'overdue');
+  assert.strictEqual(dueStatus('2026-03-02', '2026-03-02'), 'today');
+  assert.strictEqual(dueStatus('2026-03-04', '2026-03-02'), 'soon');
+  assert.strictEqual(dueStatus('2026-03-05', '2026-03-02'), '');
+  assert.strictEqual(dueStatus('2026-03-01', '2026-02-28'), 'soon'); // crosses month end
+  assert.strictEqual(dueStatus('', '2026-03-02'), '');
+});
+
+test('matchesFilter combines text, labels, importance and due', () => {
+  const today = '2026-03-02';
+  const card = { ...newCard('Fix login bug'), desc: 'Safari only', labels: ['L1'], importance: 3, due: '2026-03-05' };
+  const f = emptyFilter();
+  assert.ok(matchesFilter(card, f, today));
+  assert.strictEqual(filterCount(f), 0);
+
+  assert.ok(matchesFilter(card, { ...f, text: 'safari' }, today)); // searches description, any case
+  assert.ok(!matchesFilter(card, { ...f, text: 'logout' }, today));
+  assert.ok(matchesFilter(card, { ...f, labels: ['L2', 'L1'] }, today));
+  assert.ok(!matchesFilter(card, { ...f, labels: ['L2'] }, today));
+  assert.ok(matchesFilter(card, { ...f, minImportance: 3 }, today));
+  assert.ok(!matchesFilter(card, { ...f, minImportance: 4 }, today));
+  assert.ok(matchesFilter(card, { ...f, due: 'week' }, today));
+  assert.ok(!matchesFilter(card, { ...f, due: 'today' }, today));
+  assert.ok(!matchesFilter(card, { ...f, due: 'none' }, today));
+  assert.strictEqual(filterCount({ ...f, text: 'x', due: 'week' }), 2);
+});
+
+test('createHistory undo and redo', () => {
+  const h = createHistory(2);
+  h.record('a');
+  h.record('b');
+  h.record('c'); // 'a' drops off the limit
+  assert.strictEqual(h.undo('d'), 'c');
+  assert.strictEqual(h.undo('c'), 'b');
+  assert.strictEqual(h.undo('b'), null);
+  assert.strictEqual(h.redo('b'), 'c');
+  h.record('x'); // new change clears redo
+  assert.strictEqual(h.redo('x'), null);
+});
+
+test('dueSummary skips archived cards', () => {
+  const b = newBoard('t');
+  const mk = (due, archived = false) => ({ ...newCard('c'), due, archived });
+  b.columns[0].cards.push(mk('2026-03-01'), mk('2026-03-02'), mk('2026-03-02', true), mk(''));
+  assert.deepStrictEqual(dueSummary([b], '2026-03-02'), { overdue: 1, dueToday: 1 });
+});
 
 const names = (list) => list.map((x) => x.name ?? x.title);
 
