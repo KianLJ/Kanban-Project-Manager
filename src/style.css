@@ -1124,8 +1124,8 @@ ul.doc-list .lvl2, ul.doc-list .lvl3, ul.doc-list .lvl4 { list-style-type: squar
 .doc-slide .sv-p { margin: 0; }
 .sv-bu { display: inline-block; text-indent: 0; }
 /* Word page view: real-size white sheets, scaled to the reader's width */
-.wv-frame { overflow: hidden; }
-.wv-pages { width: max-content; transform-origin: 0 0; display: flex; flex-direction: column; gap: 16px; padding: 0 16px 16px; color: #000; }
+.wv-frame { min-width: 0; }
+.wv-pages { width: max-content; display: flex; flex-direction: column; gap: 16px; padding: 0 16px 16px; color: #000; }
 .wv-page { background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); box-sizing: border-box; overflow-wrap: break-word; }
 .wv-p { margin: 0; white-space: pre-wrap; tab-size: 48px; }
 .wv-p .wv-num { display: inline-block; text-indent: 0; white-space: pre; }

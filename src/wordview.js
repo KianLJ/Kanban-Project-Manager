@@ -520,15 +520,11 @@ const WordView = (() => {
     let pages;
     try { pages = await build(doc); } catch { onMissing(); return; }
     frame.replaceChildren(pages);
-    const fit = () => {
-      const k = Math.min(1, frame.clientWidth / (doc.W + 32));
-      pages.style.transform = `scale(${k})`;
-      frame.style.height = pages.offsetHeight * k + 'px';
-    };
+    // zoom (not a transform) so the scaled sheets take up their real space: nothing is clipped, and touch scrolling
+    // on iOS passes through to the reader
+    const fit = () => { pages.style.zoom = String(Math.min(1, frame.clientWidth / (doc.W + 32))); };
     fit();
-    const ro = new ResizeObserver(() => requestAnimationFrame(fit));
-    ro.observe(frame);
-    ro.observe(pages);
+    new ResizeObserver(() => requestAnimationFrame(fit)).observe(frame);
   }
 
   return { mount };

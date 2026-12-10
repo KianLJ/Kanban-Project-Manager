@@ -4,7 +4,7 @@
 /* global el, icon, toast, commit, render, $, docText, plural */
 
 const AI_KEY = 'kanban-claude-key';
-const AI_MODEL = 'claude-opus-5-5';
+const AI_MODEL = 'claude-haiku-5-5';
 const AI_KEY_URL = 'https://console.anthropic.com/settings/keys';
 const aiKey = () => localStorage.getItem(AI_KEY) || '';
 let aiBusy = false;
@@ -13,12 +13,13 @@ const AI_SYSTEM = `You write study notes for a university student, inside their 
 Write in British English. Output only the note text, in the plain format the app understands:
 "# " starts a heading, "- " a bullet, "- [ ] " a to-do, and **double asterisks** mark key terms.
 Use no other markdown: no tables, numbered lists, code fences or links.
+Be brief: the whole note must stay under 350 words. Short bullets, one line each, no sub-headings.
 Use these sections, in this order, leaving out any the material gives nothing for:
-# Summary: three to five sentences on what the material covers.
-# Key points: the ideas worth remembering, grouped under short sub-headings if there are many.
-# Definitions: "- **term**: meaning" for each technical term.
-# Likely exam or assessment topics: what the material stresses, and why you think so.
-# To-do: concrete tasks for the student, such as reading, practice or deadlines named in the material.
+# Summary: two or three sentences.
+# Key points: at most 8 bullets, only the ideas most worth remembering.
+# Definitions: at most 6, as "- **term**: meaning", only terms the student is likely to be tested on.
+# Likely exam or assessment topics: at most 4 bullets.
+# To-do: at most 6 concrete tasks, such as reading, practice or deadlines named in the material.
 When a task matches a card on the board, end the line with (card: exact card title). Put tasks that are not on the board yet first.
 Only state what the material supports. If something is unclear or missing, say so instead of guessing.`;
 
@@ -76,7 +77,8 @@ function drawAiDialog(b, note, pick, error = '') {
   const parts = aiParts(b, note, pick);
   const chars = parts.reduce((n, p) => n + p.text.length, 0) + AI_SYSTEM.length;
   const tokens = Math.ceil(chars / 4);
-  const cost = (tokens * 4 + 4000 * 20) / 1e6; // $4 / $20 per million tokens; a note is about 4,000 tokens out
+  // Haiku 5.5: $0.10 / $0.50 per million tokens ($0.50 / $2.50 for prompts over 100,000 tokens); a note is about 1,000 tokens out
+  const cost = tokens > 100000 ? (tokens * 0.5 + 1000 * 2.5) / 1e6 : (tokens * 0.1 + 1000 * 0.5) / 1e6;
   const focus = el('input', { id: 'ai-focus', placeholder: 'e.g. focus on the assessment brief', value: pick.focus, oninput: (e) => { pick.focus = e.target.value.slice(0, 500); } });
   body.replaceChildren(
     el('p', { className: 'field-label', textContent: 'Send to Claude' }),
@@ -86,7 +88,7 @@ function drawAiDialog(b, note, pick, error = '') {
     note.body.trim() ? box(pick.body, 'What is already in this note', '', (on) => { pick.body = on; }) : '',
     el('label', { className: 'field', htmlFor: 'ai-focus' }, el('span', { className: 'field-label', textContent: 'Anything to focus on (optional)' }), focus),
     el('p', { className: 'muted small', textContent: parts.length
-      ? `About ${tokens.toLocaleString()} tokens go to Anthropic, roughly $${cost < 0.01 ? '0.01' : cost.toFixed(2)} on your account. Claude adds its note below what you have written.`
+      ? `About ${tokens.toLocaleString()} tokens go to Anthropic, ${cost < 0.01 ? 'under 1 cent' : `roughly $${cost.toFixed(2)}`} on your account. Claude adds its note below what you have written.`
       : 'Tick at least one thing to send.' }),
     error ? el('p', { className: 'sync-error', role: 'alert', textContent: error }) : '',
     el('div', { className: 'dialog-actions' },
@@ -150,15 +152,13 @@ async function writeAiNote(b, note, pick) {
         'content-type': 'application/json',
         'x-api-key': aiKey(),
         'anthropic-version': '2023-06-01',
-        'anthropic-beta': 'server-side-fallback-2026-07-01',
         'anthropic-dangerous-direct-browser-access': 'true',
       },
       body: JSON.stringify({
         model: AI_MODEL,
-        max_tokens: 16000,
+        max_tokens: 4000, // short notes; thinking counts toward this too
         stream: true,
-        output_config: { effort: 'medium' },
-        fallbacks: 'default', // if Claude declines, the API retries on a fallback model in the same call
+        output_config: { effort: 'low' },
         system: AI_SYSTEM,
         messages: [{ role: 'user', content: ask }],
       }),
