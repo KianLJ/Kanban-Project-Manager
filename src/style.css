@@ -820,6 +820,9 @@ body[data-view="settings"] .back-btn { display: inline-flex; }
 
 /* No Windows title-bar buttons in the browser, so the header needs no room for them. */
 .web .board-header { padding-right: 16px; }
+/* Home Screen app on iPad: keep content out from under the status bar and window controls, which blur what sits behind them. */
+.web .sidebar { padding-top: env(safe-area-inset-top); padding-left: calc(10px + env(safe-area-inset-left)); padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+.web main { padding-top: env(safe-area-inset-top); padding-right: env(safe-area-inset-right); padding-bottom: env(safe-area-inset-bottom); }
 .web body { height: 100dvh; }
 .web .drag { -webkit-app-region: none; }
 
