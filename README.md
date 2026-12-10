@@ -64,6 +64,17 @@ touches a drawing, fingers on it are ignored, so a resting palm leaves no marks.
 Put the cursor on a line and press **Line to card** (or Ctrl+Enter) to add it to the board's first list. The card
 remembers its note: the card shows "From the note ...", and the note lists its cards. Today shows the day's notes.
 
+### Lecture slides and documents
+
+Press **Attach slides** in a note (or drop files onto it on the PC) to add PowerPoint (`.pptx`) or Word (`.docx`)
+files. Click a file to read it beside the note: slides become tidy cards with their bullets, tables, pictures and
+speaker notes, and Word files read as one page. **Add to note** copies a slide's points into your note. Note search
+also finds text inside attached files.
+
+The readable text syncs to your other devices. The original file and its pictures stay on the device that added them
+(the sync gist is too small for them); use the download button there to open the original. Older `.ppt` and `.doc`
+files need saving as `.pptx` or `.docx` first.
+
 ## Notifications
 
 Click **Notifications** in the sidebar: a morning summary, reminders at a card's due time (set the time next to

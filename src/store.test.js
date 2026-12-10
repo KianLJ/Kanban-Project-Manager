@@ -478,3 +478,19 @@ test('notes sync between devices and survive export and import with their card l
   assert.equal(ib.columns[0].cards[0].noteId, ib.notes[0].id);
   assert.equal(ib.notes[0].sketches[0].strokes[0].p.length, 4);
 });
+
+test('attached lecture files keep their readable text through import, and bad data is dropped', () => {
+  const s = require('./store.js');
+  const b = s.newBoard('Biology');
+  const note = s.newNote('Lecture 3', '2026-12-10');
+  note.files.push(
+    { id: 'f1', name: 'lecture3.pptx', kind: 'pptx', size: 1000, added: '2026-12-10',
+      doc: { slides: [{ title: 'Membranes', blocks: [{ k: 'li', l: 1, r: [['Lipid', 1]] }, { k: 'evil', html: '<script>' }, { k: 'img', src: 'ppt/media/image1.png' }], notes: 'Exam' }] } },
+    { id: 'f2', name: 'x.exe', kind: 'exe', doc: {} });
+  b.notes.push(note);
+  const [ib] = s.parseImport(JSON.stringify({ boards: [b] })).boards || s.parseImport(JSON.stringify({ boards: [b] }));
+  const f = ib.notes[0].files;
+  assert.equal(f.length, 1);
+  assert.deepEqual(f[0].doc.slides[0].blocks, [{ k: 'li', l: 1, r: [['Lipid', 1]] }, { k: 'img', src: 'ppt/media/image1.png' }]);
+  assert.equal(f[0].id, 'f1'); // the id finds the original file and pictures on the device that added them
+});

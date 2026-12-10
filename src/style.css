@@ -978,8 +978,56 @@ button.list-empty:hover { border-color: var(--accent); color: var(--text); }
 .ink { width: 26px; height: 26px; border-radius: 50%; background: var(--ink); border: 2px solid var(--list); box-shadow: 0 0 0 1px var(--border-strong); }
 .ink.on { box-shadow: 0 0 0 2px var(--accent); }
 
+/* Attached lecture files */
+.note-files { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.note-file { display: flex; align-items: center; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--card); }
+.note-file.open { border-color: var(--accent); background: var(--accent-soft); }
+.note-file-open { display: flex; align-items: center; gap: 7px; padding: 6px 4px 6px 10px; text-align: left; min-width: 0; }
+.note-file-name { font-weight: 600; font-size: 13px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-file-x { width: 30px; height: 30px; padding: 0; justify-content: center; }
+.note-editor.drop-files { outline: 2px dashed var(--accent); outline-offset: 4px; }
+
+/* With a file open, it sits beside the note: read on the left, write on the right. */
+.notes-page.with-doc { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); max-width: none; }
+.doc-reader { position: sticky; top: 0; display: flex; flex-direction: column; height: calc(100vh - 120px); height: calc(100dvh - 120px); background: var(--list); border-radius: var(--r-lg); overflow: hidden; }
+.doc-reader-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.doc-reader-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.doc-reader-name strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.doc-jump { max-width: 190px; }
+.doc-scroll { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px; -webkit-overflow-scrolling: touch; }
+
+/* Each slide is a page-like card; Word files read as one page. Both use a comfortable reading measure. */
+.doc-slide, .doc-page { background: var(--card); border: 1px solid var(--border); border-radius: var(--r-md); padding: 14px 18px 16px; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; scroll-margin-top: 8px; }
+.doc-page { padding: 22px 28px; max-width: 72ch; width: 100%; margin: 0 auto; }
+.doc-slide-head { display: flex; align-items: center; justify-content: space-between; margin: -4px -6px 4px 0; }
+.doc-slide-n { font-size: 12px; font-weight: 600; color: var(--text-2); }
+.doc-take { font-size: 12.5px; gap: 5px; padding: 0 8px; height: 28px; }
+.doc-slide-title { font-size: 19px; line-height: 1.3; margin: 0 0 8px; }
+.doc-slide p, .doc-page p { margin: 0 0 8px; }
+.doc-h { line-height: 1.3; margin: 16px 0 6px; }
+.doc-page > .doc-h:first-child { margin-top: 0; }
+h2.doc-h { font-size: 22px; } h3.doc-h { font-size: 18px; } h4.doc-h { font-size: 16px; } h5.doc-h { font-size: 15px; }
+.doc-list { margin: 0 0 8px; padding-left: 20px; }
+.doc-list li { margin: 2px 0; }
+ul.doc-list .lvl1 { list-style-type: circle; }
+ul.doc-list .lvl2, ul.doc-list .lvl3, ul.doc-list .lvl4 { list-style-type: square; }
+.doc-list .lvl1 { margin-left: 20px; }
+.doc-list .lvl2 { margin-left: 40px; }
+.doc-list .lvl3, .doc-list .lvl4 { margin-left: 60px; }
+.doc-table { overflow-x: auto; margin: 6px 0 10px; }
+.doc-table table { border-collapse: collapse; font-size: 14px; min-width: 60%; }
+.doc-table th, .doc-table td { border: 1px solid var(--border-strong); padding: 6px 10px; text-align: left; vertical-align: top; white-space: pre-line; }
+.doc-table th { background: var(--hover); font-weight: 600; }
+.doc-img { margin: 8px 0; }
+.doc-img img { display: block; max-width: 100%; max-height: 420px; margin: 0 auto; border-radius: var(--r-sm); background: #fff; }
+.doc-notes { margin-top: 10px; border-top: 1px dashed var(--border); padding-top: 8px; font-size: 14px; color: var(--text-2); }
+.doc-notes summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.doc-notes p { margin: 6px 0 0; white-space: pre-line; }
+
 @media (max-width: 1000px) {
-  .notes-page { grid-template-columns: 1fr; }
+  .notes-page.with-doc { grid-template-columns: 1fr; }
+  .doc-reader { position: static; height: 55vh; height: 55dvh; }
+  .doc-page { padding: 16px 18px; }
   .note-list { position: static; }
   .note-list ul { flex-direction: row; overflow-x: auto; max-height: none; }
   .note-item { width: auto; min-width: 160px; }

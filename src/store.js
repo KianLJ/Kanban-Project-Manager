@@ -41,7 +41,7 @@ function newCard(title) {
 
 // A lecture or session note. body is plain text with light markdown; sketches are Pencil drawings.
 function newNote(title, date) {
-  return { id: uid(), title, date, body: '', sketches: [] };
+  return { id: uid(), title, date, body: '', sketches: [], files: [] };
 }
 
 // Upgrade data saved by older versions. Safe to run on already-current data.
@@ -75,7 +75,7 @@ function migrate(state) {
     board.desc ??= '';
     board.templates ??= [];
     board.notes ??= [];
-    for (const n of board.notes) n.sketches ??= [];
+    for (const n of board.notes) { n.sketches ??= []; n.files ??= []; }
     for (const col of board.columns) {
       col.color ??= '';
       col.row ??= 0;
@@ -571,6 +571,23 @@ const sketches = (v) => arr(v).filter((d) => d && typeof d.id === 'string').slic
   })).filter((st) => st.p.length >= 2),
 }));
 
+// Readable text of attached PowerPoint and Word files, from untrusted JSON (see docs.js for the shape).
+const runs = (v) => arr(v).filter((r) => Array.isArray(r) && typeof r[0] === 'string').slice(0, 2000).map((r) => [str(r[0], 20000), int(r[1], 0, 3)]);
+const docBlocks = (v) => arr(v).slice(0, 20000).map((b) => {
+  if (b?.k === 'h') return { k: 'h', l: int(b.l, 1, 4), r: runs(b.r) };
+  if (b?.k === 'p') return { k: 'p', r: runs(b.r) };
+  if (b?.k === 'li') return { k: 'li', l: int(b.l, 0, 4), ...(b.n === true ? { n: true } : {}), r: runs(b.r) };
+  if (b?.k === 'tbl') return { k: 'tbl', rows: arr(b.rows).slice(0, 500).map((row) => arr(row).slice(0, 50).map((c) => str(c, 5000))) };
+  if (b?.k === 'img' && typeof b.src === 'string') return { k: 'img', src: str(b.src, 300) };
+  return null;
+}).filter(Boolean);
+const docFiles = (v) => arr(v).filter((f) => f && typeof f.id === 'string' && (f.kind === 'pptx' || f.kind === 'docx') && f.doc).slice(0, 100).map((f) => ({
+  id: str(f.id, 100), name: str(f.name, 300) || 'Document', kind: f.kind, size: int(f.size, 0, 1e10), added: isoDate(f.added),
+  doc: f.kind === 'pptx'
+    ? { slides: arr(f.doc.slides).slice(0, 1000).map((sl) => ({ title: str(sl?.title, 2000), blocks: docBlocks(sl?.blocks), notes: str(sl?.notes, 50000) })), ...(f.doc.cut === true ? { cut: true } : {}) }
+    : { blocks: docBlocks(f.doc.blocks), ...(f.doc.cut === true ? { cut: true } : {}) },
+}));
+
 // Rebuild one imported board from untrusted JSON: keep only known fields with the right types.
 function sanitizeBoard(raw) {
   const labels = arr(raw.labels).filter((l) => l && typeof l.id === 'string')
@@ -586,6 +603,7 @@ function sanitizeBoard(raw) {
     name: str(raw.name, 200) || 'Imported board',
     notes: arr(raw.notes).filter((n) => n && noteIds.has(n.id)).map((n) => ({
       id: noteIds.get(n.id), title: str(n.title, 300), date: isoDate(n.date), body: str(n.body, 500000), sketches: sketches(n.sketches),
+      files: docFiles(n.files),
     })),
     desc: str(raw.desc),
     createdAt: isoDate(raw.createdAt),

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://api.github.com https://gist.githubusercontent.com">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com https://gist.githubusercontent.com">
   <title>Kanban Project Manager</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -44,6 +44,10 @@
     <symbol id="i-pen" viewBox="0 0 16 16"><path d="m10.5 2.5 3 3-7.5 7.5H3v-3z"/></symbol>
     <symbol id="i-eye" viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></symbol>
     <symbol id="i-eraser" viewBox="0 0 16 16"><path d="m6 13.5-3-3 7-7 4 4-5.5 6zM6 13.5h8M5.5 7.5l4 4"/></symbol>
+    <symbol id="i-attach" viewBox="0 0 16 16"><path d="M13 7.5 8 12.5a3.2 3.2 0 0 1-4.5-4.5l5.3-5.3a2.1 2.1 0 0 1 3 3L6.6 10.9a1 1 0 0 1-1.5-1.5L10 4.5"/></symbol>
+    <symbol id="i-slides" viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="9" rx="1"/><path d="M8 11.5v2.5M5.5 14h5M4.5 5.5h5M4.5 8h3"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 16 16"><path d="M4 1.5h5.5l3 3v10H4z"/><path d="M9.5 1.5v3h3M6 8h4.5M6 10.5h4.5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 16 16"><path d="M8 2v8.5M4.5 7 8 10.5 11.5 7M2.5 13.5h11"/></symbol>
     <symbol id="i-sync" viewBox="0 0 16 16"><path d="M3 6.5A5 5 0 0 1 12.2 5M13 9.5A5 5 0 0 1 3.8 11M12.5 2.5V5H10M3.5 13.5V11H6"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M12.8 6.2A5 5 0 1 0 13 9.5M13 3v3.2H9.8"/></symbol>
     <symbol id="i-select" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path class="tick" d="m5.6 8.1 1.7 1.7 3.1-3.4"/></symbol>
@@ -319,6 +323,7 @@
   <script src="app.js"></script>
   <script src="menus.js"></script>
   <script src="views.js"></script>
+  <script src="docs.js"></script>
   <script src="notes.js"></script>
   <script src="focus.js"></script>
   <script src="updates.js"></script>

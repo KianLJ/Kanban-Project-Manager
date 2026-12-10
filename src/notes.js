@@ -1,12 +1,14 @@
 /* Notes: one note per lecture or session, kept on the board for that module. Typed with light markdown
    (# heading, - bullet, - [ ] checkbox, **bold**), with Apple Pencil drawings below the text. Any line can
    become a card that remembers the note it came from. Loaded after views.js. */
+/* global DOC_ACCEPT, readOfficeFile, renderDocReader, docText, cleanDocStore */
 /* global state, board, $, el, icon, toast, render, commit, today, newNote, newCard, findCard, openCard, plural,
    confirmDialog, undoAction, formatDue, keepFocus, isDone, view: writable */
 
 let openNoteId = null; // the note shown in the Notes tab
 let notePreview = false; // false: writing; true: reading, with checkboxes and card buttons
 let noteQuery = '';
+let openDocId = null; // an attached file shown beside the note
 
 const boardNotes = (b = board()) => [...(b.notes ||= [])].sort((x, y) => (y.date || '').localeCompare(x.date || '') || x.title.localeCompare(y.title));
 const noteCards = (b, noteId) => b.columns.flatMap((c) => c.cards.filter((k) => k.noteId === noteId && !k.archived).map((card) => ({ col: c, card })));
@@ -48,7 +50,7 @@ function renderNotes() {
   const all = boardNotes(b);
   if (!currentNote()) openNoteId = all[0]?.id || null;
   const q = noteQuery.trim().toLowerCase();
-  const shown = q ? all.filter((n) => (n.title + '\n' + n.body).toLowerCase().includes(q)) : all;
+  const shown = q ? all.filter((n) => [n.title, n.body, ...(n.files || []).map(docText)].join('\n').toLowerCase().includes(q)) : all;
 
   const search = el('input', {
     type: 'search', placeholder: 'Search notes', ariaLabel: 'Search notes', value: noteQuery,
@@ -78,7 +80,17 @@ function renderNotes() {
     el('p', { className: 'muted small', textContent: 'Write as you listen. Any line can become a card on the board.' }),
     el('button', { type: 'button', className: 'btn-primary', onclick: addNote }, icon('plus'), 'Start a note'));
 
-  keepFocus(() => $('rows').replaceChildren(el('div', { className: 'notes-page' }, list, main)));
+  const doc = note?.files.find((f) => f.id === openDocId);
+  const reader = doc && renderDocReader(doc, {
+    onClose: () => { openDocId = null; render(); },
+    onTake: (lines) => {
+      note.body = note.body.replace(/\n*$/, note.body.trim() ? '\n\n' : '') + lines.join('\n');
+      commit();
+      render();
+      toast('Added to your note');
+    },
+  });
+  keepFocus(() => $('rows').replaceChildren(el('div', { className: 'notes-page' + (doc ? ' with-doc' : '') }, doc ? reader : list, main)));
 }
 
 function renderNoteEditor(b, note) {
@@ -113,12 +125,20 @@ function renderNoteEditor(b, note) {
     !notePreview && tool('Bold', 'bold', wrap((t) => wrapSelection(t, '**'))),
     !notePreview && tool('Line to card', 'card-add', () => cardFromLine(b, note, body)),
     tool('Add drawing', 'pen', () => { note.sketches.push({ id: crypto.randomUUID(), h: 500, strokes: [] }); commit(); render(); }),
+    tool('Attach slides', 'attach', () => pickFiles(note), { title: 'Attach PowerPoint or Word files' }),
     el('span', { className: 'tool-gap' }),
     tool(notePreview ? 'Write' : 'Read', notePreview ? 'pen' : 'eye', () => { notePreview = !notePreview; render(); }, { ariaPressed: String(notePreview) }));
 
   const cards = noteCards(b, note.id);
-  return el('article', { className: 'note-editor' },
+  const files = note.files.length ? el('ul', { className: 'note-files', ariaLabel: 'Attached files' }, ...note.files.map((f) => el('li', { className: 'note-file' + (f.id === openDocId ? ' open' : '') },
+    el('button', { type: 'button', className: 'note-file-open', ariaPressed: String(f.id === openDocId), onclick: () => { openDocId = f.id === openDocId ? null : f.id; render(); } },
+      icon(f.kind === 'pptx' ? 'slides' : 'doc'),
+      el('span', { className: 'note-file-name', textContent: f.name }),
+      el('span', { className: 'muted small', textContent: f.kind === 'pptx' ? plural(f.doc.slides.length, 'slide') : 'Word' })),
+    el('button', { type: 'button', className: 'btn-quiet note-file-x', title: 'Remove file', ariaLabel: `Remove ${f.name}`, onclick: () => removeFile(note, f) }, icon('x'))))) : '';
+  const editor = el('article', { className: 'note-editor' },
     el('div', { className: 'note-head' }, title, date),
+    files,
     tools,
     notePreview ? renderNotePreview(b, note) : body,
     ...note.sketches.map((s) => renderSketch(note, s)),
@@ -131,7 +151,52 @@ function renderNoteEditor(b, note) {
         : el('p', { className: 'muted small', textContent: 'Put the cursor on a line and press Line to card, or use the + buttons in Read view.' })),
     el('div', { className: 'note-foot' },
       el('button', { type: 'button', className: 'btn-quiet danger-text', onclick: () => deleteNote(b, note) }, 'Delete note')));
+  // Drop files from the desktop onto a note to attach them
+  editor.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); editor.classList.add('drop-files'); } });
+  editor.addEventListener('dragleave', (e) => { if (!editor.contains(e.relatedTarget)) editor.classList.remove('drop-files'); });
+  editor.addEventListener('drop', (e) => {
+    if (!e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    editor.classList.remove('drop-files');
+    attachFiles(note, [...e.dataTransfer.files]);
+  });
+  return editor;
 }
+
+/* ---------- Attached files ---------- */
+
+function pickFiles(note) {
+  const input = el('input', { type: 'file', accept: DOC_ACCEPT, multiple: true });
+  input.onchange = () => attachFiles(note, [...input.files]);
+  input.click();
+}
+
+async function attachFiles(note, list) {
+  for (const file of list) {
+    toast(`Reading ${file.name}…`);
+    try {
+      const f = await readOfficeFile(file);
+      note.files.push(f);
+      openDocId = f.id;
+      commit();
+      render();
+      toast(`Attached ${f.name}`);
+    } catch (err) {
+      toast(err.message, { error: true });
+    }
+  }
+}
+
+function removeFile(note, f) {
+  note.files = note.files.filter((x) => x !== f);
+  if (openDocId === f.id) openDocId = null;
+  commit();
+  render();
+  toast(`Removed ${f.name}`, { action: undoAction });
+}
+
+// Clear out originals of files no note uses any more, once the boards have loaded.
+setTimeout(() => { if (state.boards.some((b) => b.notes?.length)) cleanDocStore(state.boards).catch(() => {}); }, 15000);
 
 async function deleteNote(b, note) {
   if ((note.body.trim() || note.sketches.length) && !(await confirmDialog({
