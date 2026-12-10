@@ -75,12 +75,23 @@ remembers its note: the card shows "From the note ...", and the note lists its c
 Press **Attach slides** in a note (or drop files onto it on the PC) to add PowerPoint (`.pptx`) or Word (`.docx`)
 files. Click a file to read it beside the note. Slides are drawn as they look in PowerPoint: pictures (with their crop),
 text, shapes, arrows, the template's background and design, tables, charts and SmartArt, each in its place. Switch to
-**Text** for tidy cards with each slide's bullets, tables, pictures and speaker notes. Word files read as one page. **Add to note** copies a slide's points into your note. Note search
+**Text** for tidy cards with each slide's bullets, tables, pictures and speaker notes. Word files are drawn as Word
+shows them: fonts, sizes, colours, spacing, numbered and bulleted lists, tables with their borders and shading, and
+pictures, on white sheets that start a new sheet at each page break (Word may split long sections into more pages).
+Switch to **Text** for a plain reading view. **Add to note** copies a slide's points into your note. Note search
 also finds text inside attached files.
 
 The readable text syncs to your other devices. The original file and its pictures stay on the device that added them
 (the sync gist is too small for them); use the download button there to open the original. Older `.ppt` and `.doc`
 files need saving as `.pptx` or `.docx` first.
+
+### Notes from Claude
+
+Press **Claude notes** in a note to have Claude write a summary, key points, definitions, likely exam topics and a
+to-do list (naming matching cards) from the note's attached files and your board. The first time, paste an API key
+from your Anthropic account ([console.anthropic.com](https://console.anthropic.com/settings/keys)). The key stays on
+that device: it is not synced or exported. The dialog lists what will be sent to Anthropic and roughly what it costs
+before anything is sent; untick anything you want to keep back. Claude's notes are added below what you wrote.
 
 ## Research and references
 

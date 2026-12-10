@@ -1,7 +1,7 @@
 /* Notes: one note per lecture or session, kept on the board for that module. Typed with light markdown
    (# heading, - bullet, - [ ] checkbox, **bold**), with Apple Pencil drawings below the text. Any line can
    become a card that remembers the note it came from. Loaded after views.js. */
-/* global DOC_ACCEPT, readOfficeFile, renderDocReader, docText, cleanDocStore, citeInNote, renderNoteSources */
+/* global DOC_ACCEPT, readOfficeFile, renderDocReader, docText, cleanDocStore, citeInNote, renderNoteSources, openAiDialog */
 /* global state, board, $, el, icon, toast, render, commit, today, newNote, newCard, newColumn, findCard, openCard, plural,
    confirmDialog, undoAction, formatDue, keepFocus, isDone, view: writable */
 
@@ -219,6 +219,7 @@ function renderNoteEditor(b, note) {
     !notePreview && tool('Cite', 'quote', (e) => citeInNote(b, note, body, e.currentTarget), { title: 'Cite a source from Research' }),
     tool('Add drawing', 'pen', () => { note.sketches.push({ id: crypto.randomUUID(), h: 500, strokes: [] }); commit(); render(); }),
     tool('Attach slides', 'attach', () => pickFiles(note), { title: 'Attach PowerPoint or Word files' }),
+    !notePreview && tool('Claude notes', 'notes', () => openAiDialog(b, note), { title: 'Write notes from the attached files and board with Claude' }),
     el('span', { className: 'tool-gap' }),
     tool(notePreview ? 'Write' : 'Read', notePreview ? 'pen' : 'eye', () => { notePreview = !notePreview; render(); }, { ariaPressed: String(notePreview) }));
 

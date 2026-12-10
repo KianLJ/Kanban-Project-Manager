@@ -2,7 +2,7 @@
    The readable text (slides, headings, bullets, tables, speaker notes) is stored on the note and syncs. The original
    file and its pictures are kept in this device's IndexedDB: they are too big for the sync gist.
    No libraries: .pptx and .docx are zip files of XML, read with DecompressionStream and DOMParser. */
-/* global el, icon, toast, render, SlideView */
+/* global el, icon, toast, render, SlideView, WordView */
 
 const DOC_TYPES = {
   pptx: { label: 'Slides', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
@@ -293,6 +293,7 @@ async function cleanDocStore(boards) {
 }
 
 let slideMode = 'slides'; // PowerPoint files: 'slides' (drawn as they look) or 'text' (tidy reading view)
+let wordMode = 'page'; // Word files: 'page' (drawn as Word shows it) or 'text'
 const blobUrls = new Map();
 async function blobUrl(key) {
   if (!blobUrls.has(key)) {
@@ -402,8 +403,20 @@ function renderDocReader(f, { onClose, onTake }) {
         onclick: () => { slideMode = m; render(); },
       })));
   } else {
-    body.append(el('article', { className: 'doc-page' }, ...renderBlocks(f, f.doc.blocks)));
-    if (!f.doc.blocks.length) body.append(el('p', { className: 'muted', textContent: 'No text found in this document.' }));
+    const asText = () => [el('article', { className: 'doc-page' }, ...renderBlocks(f, f.doc.blocks)),
+      !f.doc.blocks.length ? el('p', { className: 'muted', textContent: 'No text found in this document.' }) : ''];
+    if (wordMode === 'page') {
+      const frame = el('div', { className: 'wv-frame' }, el('p', { className: 'muted small', textContent: 'Opening the page…' }));
+      body.append(frame);
+      WordView.mount(f.id, frame, () => {
+        frame.replaceWith(el('p', { className: 'muted small doc-missing', textContent: 'The page view needs the original file, which is on the device it was added from. Showing the text.' }), ...asText());
+      });
+    } else body.append(...asText());
+    modeSwitch = el('div', { className: 'seg doc-mode', role: 'group', ariaLabel: 'Show document as' },
+      ...[['page', 'Page'], ['text', 'Text']].map(([m, label]) => el('button', {
+        type: 'button', textContent: label, ariaPressed: String(wordMode === m),
+        onclick: () => { wordMode = m; render(); },
+      })));
   }
   if (f.doc.cut) body.append(el('p', { className: 'muted small', textContent: 'This file is very long: only the first part is shown. Save the original to read the rest.' }));
 
@@ -417,6 +430,6 @@ function renderDocReader(f, { onClose, onTake }) {
       el('button', { type: 'button', className: 'btn-quiet note-tool', title: 'Save the original file', ariaLabel: 'Save the original file', onclick: () => saveOriginal(f) }, icon('download')),
       el('button', { type: 'button', className: 'btn-quiet note-tool', title: 'Close', ariaLabel: 'Close document', onclick: onClose }, icon('x'))),
     body);
-  reader.dataset.view = f.id + ':' + (f.kind === 'pptx' ? slideMode : 'page');
+  reader.dataset.view = f.id + ':' + (f.kind === 'pptx' ? slideMode : wordMode);
   return reader;
 }

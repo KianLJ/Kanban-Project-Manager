@@ -1123,6 +1123,19 @@ ul.doc-list .lvl2, ul.doc-list .lvl3, ul.doc-list .lvl4 { list-style-type: squar
 .sv-cell-text { position: static; display: block; }
 .doc-slide .sv-p { margin: 0; }
 .sv-bu { display: inline-block; text-indent: 0; }
+/* Word page view: real-size white sheets, scaled to the reader's width */
+.wv-frame { overflow: hidden; }
+.wv-pages { width: max-content; transform-origin: 0 0; display: flex; flex-direction: column; gap: 16px; padding: 0 16px 16px; color: #000; }
+.wv-page { background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); box-sizing: border-box; overflow-wrap: break-word; }
+.wv-p { margin: 0; white-space: pre-wrap; tab-size: 48px; }
+.wv-p .wv-num { display: inline-block; text-indent: 0; white-space: pre; }
+.wv-pic { display: inline-block; overflow: hidden; vertical-align: bottom; text-indent: 0; }
+.wv-pic img { display: block; }
+.wv-textbox { padding: 4px 8px; overflow: visible; }
+.wv-table { border-collapse: collapse; table-layout: fixed; margin: 0; }
+.wv-table td { overflow-wrap: anywhere; }
+.wv-link { color: #0563c1; text-decoration: underline; }
+.wv-link span { color: inherit; }
 .sv-table { position: absolute; border-collapse: collapse; table-layout: fixed; }
 .sv-table td { overflow: hidden; }
 .sv-fail { padding: 16px; }
@@ -1212,3 +1225,8 @@ ul.doc-list .lvl2, ul.doc-list .lvl3, ul.doc-list .lvl4 { list-style-type: squar
   /* iPhone zooms the page into any text box with type under 16px */
   :is(input:not(.note-title), textarea, select):not(#board-name) { font-size: 16px; } /* the id outranks class rules */
 }
+
+/* Notes from Claude: what to send */
+.ai-pick { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
+.sync-body .ai-pick input { width: auto; margin-top: 3px; flex: none; }
+.ai-pick > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

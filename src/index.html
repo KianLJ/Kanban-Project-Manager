@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com https://gist.githubusercontent.com https://api.crossref.org https://openlibrary.org">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https://api.github.com https://gist.githubusercontent.com https://api.crossref.org https://openlibrary.org https://api.anthropic.com">
   <title>Kanban Project Manager</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -268,6 +268,14 @@
     <div id="sync-body" class="sync-body"></div>
   </dialog>
 
+  <dialog id="ai-dialog" class="small-dialog sync-dialog" aria-labelledby="ai-title">
+    <div class="dialog-head">
+      <h2 id="ai-title">Notes from Claude</h2>
+      <button type="button" class="btn-icon" data-close aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div id="ai-body" class="sync-body"></div>
+  </dialog>
+
   <dialog id="notify-dialog" class="small-dialog sync-dialog" aria-labelledby="notify-title">
     <div class="dialog-head">
       <h2 id="notify-title">Notifications</h2>
@@ -337,8 +345,10 @@
   <script src="views.js"></script>
   <script src="docs.js"></script>
   <script src="slides.js"></script>
+  <script src="wordview.js"></script>
   <script src="notes.js"></script>
   <script src="research.js"></script>
+  <script src="ai.js"></script>
   <script src="focus.js"></script>
   <script src="updates.js"></script>
   <script src="sync.js"></script>
