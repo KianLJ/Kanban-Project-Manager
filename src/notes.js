@@ -2,7 +2,7 @@
    (# heading, - bullet, - [ ] checkbox, **bold**), with Apple Pencil drawings below the text. Any line can
    become a card that remembers the note it came from. Loaded after views.js. */
 /* global DOC_ACCEPT, readOfficeFile, renderDocReader, docText, cleanDocStore */
-/* global state, board, $, el, icon, toast, render, commit, today, newNote, newCard, findCard, openCard, plural,
+/* global state, board, $, el, icon, toast, render, commit, today, newNote, newCard, newColumn, findCard, openCard, plural,
    confirmDialog, undoAction, formatDue, keepFocus, isDone, view: writable */
 
 let openNoteId = null; // the note shown in the Notes tab
@@ -271,8 +271,9 @@ const plainLine = (line) => line.replace(PREFIX, '').replace(/\*\*|__|`/g, '').t
 const inboxList = (b) => b.columns.find((c) => !c.done) || b.columns[0];
 
 function addCardFromNote(b, note, text) {
+  if (!text) return;
+  if (!b.columns.length) b.columns.push(newColumn('To Do', 0)); // every list was deleted: start one
   const col = inboxList(b);
-  if (!col || !text) return;
   const card = newCard(text.slice(0, 500));
   card.noteId = note.id;
   col.cards.push(card);

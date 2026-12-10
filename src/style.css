@@ -1037,3 +1037,5 @@ ul.doc-list .lvl2, ul.doc-list .lvl3, ul.doc-list .lvl4 { list-style-type: squar
   .note-card-btn { width: 36px; height: 36px; }
   .ink { width: 32px; height: 32px; }
 }
+
+.board-empty { align-self: center; margin: 0 8px; }

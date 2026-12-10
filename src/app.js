@@ -346,11 +346,14 @@ function clearFilters() {
 
 function renderRows() {
   const rows = rowsOf(board());
+  if (!rows.length) rows.push([]); // a board with no lists still needs a row to hold "Add list"
   // While filtering, lists with no matching cards step aside so the matches sit together.
   const filtering = filterCount(filter) > 0;
   const shown = (col) => !filtering || composerFor === col.id || visibleCards(col).length > 0;
   const rowEls = rows.map((cols, i) => {
-    const row = el('div', { className: 'row' }, ...cols.filter(shown).map(renderColumn), renderAddList(i));
+    const row = el('div', { className: 'row' }, ...cols.filter(shown).map(renderColumn),
+      !board().columns.length && addingListRow !== i ? el('p', { className: 'muted board-empty', textContent: 'This board has no lists yet.' }) : '',
+      renderAddList(i));
     row.dataset.row = i;
     setupColumnDropZone(row, i);
     return row;
