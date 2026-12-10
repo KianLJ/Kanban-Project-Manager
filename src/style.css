@@ -162,7 +162,7 @@ kbd {
   background: var(--sidebar);
   border-right: 1px solid var(--border);
 }
-.brand { height: 48px; display: flex; align-items: center; padding: 0 10px; font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
+.brand { height: 48px; display: flex; align-items: center; justify-content: space-between; padding: 0 4px 0 10px; font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
 .sidebar-heading { font-size: 12px; font-weight: 600; color: var(--text-2); padding: 10px 10px 6px; }
 .board-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; overflow-y: auto; }
 .board-list button {
@@ -374,7 +374,7 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .meta .icon { width: 14px; height: 14px; }
 .meta.complete { color: var(--accent); }
 .due-chip { padding: 0 6px; border-radius: 4px; line-height: 20px; }
-.due-chip.overdue { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+.due-chip.overdue { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
 .due-chip.today { background: var(--warn-soft); color: var(--warn); font-weight: 600; }
 .due-chip.soon { color: var(--warn); }
 
@@ -613,13 +613,11 @@ body[data-view="settings"] .back-btn { display: inline-flex; }
 .today-btn[aria-current="page"] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 0 0 1px var(--border); }
 .today-btn .name { flex: 1; }
 .today-btn .n { font-size: 12px; font-weight: 600; color: var(--warn); }
-.today-btn .n.urgent { color: var(--danger); }
 
 .page { width: 100%; max-width: 760px; margin: 0 auto; padding: 8px 0 32px; display: flex; flex-direction: column; gap: 28px; }
 
 .today-section h2 { display: flex; align-items: baseline; gap: 8px; font-size: 14px; margin-bottom: 8px; }
 .today-section h2 .n { font-size: 12px; font-weight: 400; color: var(--text-2); }
-.today-section.overdue h2 { color: var(--danger); }
 .today-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .today-item {
   display: flex;
@@ -681,3 +679,85 @@ body[data-view="settings"] .back-btn { display: inline-flex; }
 .limit-input { width: 80px; }
 .due-picker { width: 220px; }
 .due-picker input[type="date"] { flex: 1; }
+
+/* ---------- Starting: What now, next step, first step ---------- */
+
+.what-now { justify-content: flex-start; gap: 8px; margin: 2px 0 4px; height: 34px; }
+.next-step { display: flex; align-items: flex-start; gap: 5px; margin-top: 6px; font-size: 12.5px; color: var(--text); overflow-wrap: anywhere; }
+.next-step .icon { width: 14px; height: 14px; margin-top: 2px; flex-shrink: 0; color: var(--accent); }
+.composer .first-step { font-size: 13px; padding: 5px 9px; }
+
+/* ---------- Wins ---------- */
+
+.done-today { margin: 2px 10px 6px; font-size: 12px; color: var(--accent); font-weight: 600; }
+@media (prefers-reduced-motion: no-preference) {
+  .done-today.pop { animation: pop 420ms ease-out; }
+  .checklist input[type="checkbox"]:checked { animation: tick 260ms ease-out; }
+}
+@keyframes pop { 0% { transform: scale(1); } 40% { transform: scale(1.12); } 100% { transform: scale(1); } }
+@keyframes tick { 0% { transform: scale(.7); } 100% { transform: scale(1); } }
+
+/* ---------- Focus mode ---------- */
+
+.focus-dialog {
+  width: min(680px, 94vw);
+  max-height: 92vh;
+  padding: 18px 24px 16px;
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+.focus-dialog[open] { display: flex; }
+/* While a session runs the board behind is fully hidden: nothing else competes for attention. */
+.focus-dialog.running::backdrop { background: var(--bg); }
+.focus-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
+.focus-body { display: flex; flex-direction: column; gap: 14px; padding: 6px 0; }
+.focus-reason { margin: 0; font-size: 13px; font-weight: 600; color: var(--accent); }
+.focus-reason[hidden] { display: none; }
+#focus-title { font-size: 24px; font-weight: 650; line-height: 1.25; overflow-wrap: anywhere; }
+.focus-step { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; background: var(--card); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--border); }
+#focus-step { margin: 0; font-size: 17px; }
+#focus-step.has-step { font-weight: 600; }
+.focus-first[hidden], .focus-step[hidden], .focus-checklist[hidden] { display: none; }
+.focus-first input { width: 100%; }
+.focus-checklist li label { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+.focus-checklist li.done span { text-decoration: line-through; color: var(--text-2); }
+.focus-timer { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 4px; }
+.focus-timer[hidden], .focus-end[hidden] { display: none; }
+.focus-time { margin: 0; font-size: 56px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+#focus-phase { margin: 0; font-size: 13px; }
+.focus-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+.focus-actions .btn-primary { min-width: 120px; justify-content: center; }
+.focus-actions [hidden] { display: none; }
+.focus-end { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 0 6px; text-align: center; }
+.focus-end-msg { margin: 0; font-size: 17px; font-weight: 600; }
+.focus-foot { text-align: center; }
+.park-dialog { width: min(440px, 90vw); padding: 18px 20px; }
+.park-dialog h2 { font-size: 16px; }
+.park-dialog input { width: 100%; margin-top: 10px; }
+
+/* ---------- Today's 3 ---------- */
+
+.today-section.plan { padding: 14px 16px 16px; background: var(--accent-soft); border-radius: var(--r-lg); display: flex; flex-direction: column; gap: 10px; }
+.today-section.plan h2 { margin: 0; }
+.today-section.plan > p { margin: 0; }
+.today-section.plan > .btn-primary { align-self: flex-start; }
+.plan-win { font-weight: 600; color: var(--accent); }
+.today-item.is-done .card-title { text-decoration: line-through; color: var(--text-2); }
+.today-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.show-rest { align-self: flex-start; }
+
+/* ---------- Collapsed sidebar ---------- */
+
+.sidebar-collapsed .sidebar { width: 56px; padding: 0 6px 12px; }
+.sidebar-collapsed .brand { justify-content: center; padding: 0; }
+.sidebar-collapsed .brand-name,
+.sidebar-collapsed .sidebar nav,
+.sidebar-collapsed .add-board,
+.sidebar-collapsed .done-today,
+.sidebar-collapsed .sidebar-foot,
+.sidebar-collapsed .what-now .name,
+.sidebar-collapsed .today-btn .name { display: none; }
+.sidebar-collapsed .what-now, .sidebar-collapsed .today-btn { justify-content: center; padding: 0; height: 36px; position: relative; }
+.sidebar-collapsed .today-btn .n { position: absolute; top: 2px; right: 2px; font-size: 10px; }

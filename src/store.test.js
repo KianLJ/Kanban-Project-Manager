@@ -4,6 +4,7 @@ const {
   newBoard, newCard, newColumn, moveCard, isOverdue, migrate, rowsOf, moveColumn, toggleLabelOnCards, moveItem,
   dueStatus, emptyFilter, filterCount, matchesFilter, createHistory, dueSummary,
   todayItems, sortCards, wipState, copyCard, templateFromCard, cardFromTemplate, cloneBoard, exportBoards, parseImport,
+  nextStep, pickNext, stampDone, doneToday, planItems, togglePlan,
 } = require('./store.js');
 
 const card = (title, extra = {}) => ({ ...newCard(title), ...extra });
@@ -11,7 +12,7 @@ const card = (title, extra = {}) => ({ ...newCard(title), ...extra });
 test('new boards mark Done as a done list; migrate guesses it for old boards', () => {
   assert.deepStrictEqual(newBoard('t').columns.map((c) => c.done), [false, false, true]);
   const s = migrate({ boards: [{ id: 'b', name: 'B', labels: [], columns: [{ id: 'c', name: ' done ', cards: [] }, { id: 'd', name: 'Doing', cards: [] }] }] });
-  assert.deepStrictEqual(s.boards[0].columns.map((c) => [c.done, c.wipLimit]), [[true, 0], [false, 0]]);
+  assert.deepStrictEqual(s.boards[0].columns.map((c) => [c.done, c.wipLimit]), [[true, 0], [false, 3]]);
   assert.deepStrictEqual(s.boards[0].templates, []);
 });
 
@@ -224,4 +225,83 @@ test('moveItem uses the drop slot before removal', () => {
   assert.deepStrictEqual(list, ['b', 'c', 'a', 'd']);
   moveItem(list, 3, 0);
   assert.deepStrictEqual(list, ['d', 'b', 'c', 'a']);
+});
+
+test('nextStep is the first unchecked, non-empty checklist item', () => {
+  assert.strictEqual(nextStep(card('a')), '');
+  const c = card('a', { checklist: [{ text: 'one', done: true }, { text: ' ', done: false }, { text: 'two', done: false }] });
+  assert.strictEqual(nextStep(c), 'two');
+});
+
+test('pickNext prefers overdue, then importance, skips offered cards, done lists and plan wins', () => {
+  const t = '2026-12-10';
+  const b = newBoard('b');
+  const late = card('late', { due: '2026-12-01' });
+  const big = card('big', { importance: 4 });
+  const quick = card('quick', { size: '5m' });
+  b.columns[0].cards.push(quick, big, late);
+  b.columns[2].cards.push(card('finished', { due: '2026-11-01', importance: 4 }));
+  assert.strictEqual(pickNext([b], t).card, late);
+  assert.strictEqual(pickNext([b], t, [late.id]).card, big);
+  assert.strictEqual(pickNext([b], t, [], [quick.id]).card, quick);
+  assert.strictEqual(pickNext([b], t, [late.id, big.id, quick.id]), null);
+});
+
+test('stampDone marks cards entering done lists and clears ones that leave', () => {
+  const t = '2026-12-10';
+  const b = newBoard('b');
+  const c = card('c');
+  b.columns[2].cards.push(c);
+  assert.strictEqual(stampDone([b], t), 1);
+  assert.strictEqual(c.doneAt, t);
+  assert.strictEqual(stampDone([b], t), 0);
+  assert.strictEqual(doneToday([b], t), 1);
+  moveCard(b, c.id, b.columns[0].id, 0);
+  stampDone([b], t);
+  assert.strictEqual(c.doneAt, '');
+  assert.strictEqual(doneToday([b], t), 0);
+});
+
+test("today's plan holds 3 cards, toggles, and expires the next day", () => {
+  const t = '2026-12-10';
+  const b = newBoard('b');
+  const cs = ['a', 'b', 'c', 'd'].map((x) => card(x));
+  b.columns[0].cards.push(...cs);
+  const settings = { plan: { date: '', ids: [] } };
+  for (const c of cs.slice(0, 3)) assert.ok(togglePlan(settings, t, b.id, c.id));
+  assert.strictEqual(togglePlan(settings, t, b.id, cs[3].id), false);
+  assert.deepStrictEqual(planItems([b], settings.plan, t).map((i) => i.card.title), ['a', 'b', 'c']);
+  togglePlan(settings, t, b.id, cs[1].id);
+  assert.deepStrictEqual(planItems([b], settings.plan, t).map((i) => i.card.title), ['a', 'c']);
+  assert.deepStrictEqual(planItems([b], settings.plan, '2026-12-11'), []);
+});
+
+test('Doing gets a limit of 3 once, sizes filter, imports keep their limits', () => {
+  const b = newBoard('b');
+  b.columns[1].wipLimit = 0;
+  const state = migrate({ boards: [b], settings: { theme: 'dark' } });
+  assert.strictEqual(b.columns[1].wipLimit, 3);
+  b.columns[1].wipLimit = 0;
+  migrate(state);
+  assert.strictEqual(b.columns[1].wipLimit, 0, 'only applied once');
+  const f = { ...emptyFilter(), size: '5m' };
+  assert.strictEqual(filterCount(f), 1);
+  assert.ok(matchesFilter(card('x', { size: '5m' }), f, '2026-12-10'));
+  assert.ok(!matchesFilter(card('x'), f, '2026-12-10'));
+  const [imported] = parseImport(exportBoards([b]));
+  assert.strictEqual(imported.columns[1].wipLimit, 0);
+  assert.strictEqual(parseImport(JSON.stringify({ boards: [{ columns: [{ name: 'L', cards: [{ title: 't', size: 'huge', timeSpent: -5 }] }] }] }))[0].columns[0].cards[0].size, '');
+});
+
+test('cards already in done lists before v0.6 do not count as done today', () => {
+  const t = '2026-12-10';
+  const b = newBoard('b');
+  const old = card('old');
+  delete old.doneAt;
+  b.columns[2].cards.push(old);
+  migrate({ boards: [b] });
+  assert.strictEqual(stampDone([b], t), 0);
+  assert.strictEqual(doneToday([b], t), 0);
+  const [imp] = parseImport(JSON.stringify({ boards: [{ columns: [{ name: 'Done', cards: [{ title: 'x' }] }] }] }));
+  assert.strictEqual(doneToday([imp], t), 0);
 });

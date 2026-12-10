@@ -9,6 +9,15 @@ Desktop kanban board for Windows, built with Electron.
 - Add cards inline: type, press Enter, keep typing the next one
 - Search and filter by text, label, importance and due date
 - Undo and redo (Ctrl+Z / Ctrl+Y); cards are archived, not deleted, and can be restored
+- Built to help with ADHD: starting a task and staying on it
+  - "What now?" (or press F) picks one card for you and says why
+  - Focus mode: one card, its next step, and a 5, 15 or 25 minute timer; the board hides while it runs
+  - Ctrl+Space parks a distracting thought in an Inbox list without leaving what you are doing
+  - Each card shows its next step (the first unchecked checklist item); new cards can take a smallest first step
+  - Today's 3: pick up to three cards for the day; everything else stays out of sight until they are done
+  - Size tags (5 min, 30 min, 2 h), time focused per card, "done today" count, calm wording for late cards
+  - Doing lists default to a limit of 3; the app offers to resume where you left off
+- Ctrl+B collapses the sidebar
 - Select many cards (Ctrl+click, Shift+click for a range, Ctrl+A, or Space) and change labels, importance, due date or list together, or archive them
 - Right-click a card, list or board for its options (Shift+F10 from the keyboard)
 - Today view: overdue, due today, due this week and high-importance cards from every board

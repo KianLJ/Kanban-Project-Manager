@@ -1,7 +1,8 @@
 /* global PALETTE, IMPORTANCE, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard, rowsOf,
    moveColumn, compactRows, toggleLabelOnCards, moveItem, dueStatus, emptyFilter, filterCount, matchesFilter,
    createHistory, dueSummary, sortCards, openCount, wipState, cardFromTemplate, templateFromCard, copyCard,
-   openCardMenu, openBoardMenu, renderToday, renderSettings, dueQuickPicker */
+   openCardMenu, openBoardMenu, renderToday, renderSettings, dueQuickPicker, SIZES, nextStep, stampDone, doneToday,
+  bindFocus, offerResume, startWhatNow, renderCardExtras, planCardIds, openPark */
 
 /* ---------- State ---------- */
 
@@ -80,6 +81,7 @@ function persist() {
 
 // Call after every change to board data. Typing bursts (coalesce) become one undo step.
 function commit({ coalesce = false } = {}) {
+  if (stampDone(state.boards, today())) celebrate = true;
   const now = snapshot();
   if (now === lastSnapshot) return;
   if (!(coalesce && Date.now() - lastCommitAt < 1200)) history.record(lastSnapshot);
@@ -111,8 +113,10 @@ function redo() {
 
 /* ---------- Toast, confirm, popover ---------- */
 
+let celebrate = false; // set when a card lands in a done list; the sidebar counter does a small pop
+
 let toastTimer;
-function toast(message, { action, error = false } = {}) {
+function toast(message, { action, error = false, duration } = {}) {
   const t = $('toast');
   clearTimeout(toastTimer);
   t.className = 'toast' + (error ? ' error' : '');
@@ -121,7 +125,7 @@ function toast(message, { action, error = false } = {}) {
   t.replaceChildren(el('span', { textContent: message }));
   if (action) t.append(el('button', { type: 'button', textContent: action.label, onclick: () => { t.hidden = true; action.run(); } }));
   t.hidden = false;
-  toastTimer = setTimeout(() => { t.hidden = true; }, error ? 9000 : 5000);
+  toastTimer = setTimeout(() => { t.hidden = true; }, duration ?? (error ? 9000 : 5000));
 }
 
 const undoAction = { label: 'Undo', run: () => undo() };
@@ -234,8 +238,20 @@ function renderSidebar() {
   const urgent = overdue + dueToday;
   $('today-btn').ariaCurrent = view === 'today' ? 'page' : null;
   $('today-count').textContent = urgent || '';
-  $('today-count').className = 'n' + (overdue ? ' urgent' : '');
-  $('today-count').title = urgent ? `${plural(dueToday, 'card')} due today, ${overdue} overdue` : '';
+  $('today-count').title = urgent ? `${plural(dueToday, 'card')} due today, ${overdue} from earlier` : '';
+  const done = doneToday(state.boards, today());
+  $('done-today').hidden = !done;
+  $('done-today').textContent = `${plural(done, 'card')} done today`;
+  if (celebrate && done) {
+    $('done-today').classList.remove('pop');
+    void $('done-today').offsetWidth; // restart the animation
+    $('done-today').classList.add('pop');
+  }
+  celebrate = false;
+  document.body.classList.toggle('sidebar-collapsed', state.settings.sidebarCollapsed);
+  $('collapse-btn').ariaLabel = state.settings.sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  $('collapse-btn').title = `${state.settings.sidebarCollapsed ? 'Expand' : 'Collapse'} sidebar (Ctrl+B)`;
+  $('collapse-btn').ariaExpanded = String(!state.settings.sidebarCollapsed);
 
   $('board-list').replaceChildren(...state.boards.map((b) => {
     const btn = el('button', {
@@ -393,10 +409,12 @@ function renderColumn(col) {
 
 function renderComposer(col) {
   const input = el('textarea', { placeholder: 'What needs doing?', ariaLabel: `New card in ${col.name}`, rows: 2 });
+  const first = el('input', { className: 'first-step', placeholder: 'Smallest first step (optional)', ariaLabel: 'Smallest first step, optional' });
   const add = () => {
     const title = input.value.trim();
     if (!title) return;
     const card = newCard(title);
+    if (first.value.trim()) card.checklist.push({ text: first.value.trim(), done: false });
     col.cards.push(card);
     commit();
     if (!matchesFilter(card, filter, today())) toast('Card added. It is hidden by the current filter.');
@@ -405,6 +423,10 @@ function renderComposer(col) {
   const close = () => { composerFor = null; render(); };
   input.onkeydown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); add(); }
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+  };
+  first.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); add(); input.focus(); }
     if (e.key === 'Escape') { e.preventDefault(); close(); }
   };
   const templates = board().templates;
@@ -431,7 +453,7 @@ function renderComposer(col) {
       })))),
   }, 'Template') : null;
 
-  const box = el('div', { className: 'composer' }, input, el('div', { className: 'composer-actions' },
+  const box = el('div', { className: 'composer' }, input, first, el('div', { className: 'composer-actions' },
     el('button', { type: 'button', className: 'btn-primary', textContent: 'Add card', onclick: () => { add(); input.focus(); } }),
     tplBtn,
     el('button', { type: 'button', className: 'btn-icon', ariaLabel: 'Close', onclick: close }, icon('x')),
@@ -476,11 +498,12 @@ function renderCard(card, col) {
     meta.append(el('span', { className: `meta imp imp-${card.importance}`, title: 'Importance' },
       impGlyph(card.importance), IMPORTANCE[card.importance]));
   }
+  if (card.size) meta.append(el('span', { className: 'meta', title: 'Size' }, icon('clock'), SIZES[card.size]));
   if (card.due) {
     const status = col.done ? '' : dueStatus(card.due, today()); // finished cards are never overdue
-    const label = { overdue: 'Overdue: ', today: '', soon: 'Due soon: ', '': 'Due ' }[status];
+    const label = { overdue: 'Was due ', today: '', soon: 'Due soon: ', '': 'Due ' }[status];
     meta.append(el('span', { className: `meta due-chip ${status}`, title: label + card.due },
-      icon('cal'), status === 'overdue' ? `${formatDue(card.due)}, overdue` : formatDue(card.due)));
+      icon('cal'), status === 'overdue' ? `Was due ${formatDue(card.due)}` : formatDue(card.due)));
   }
   if (card.checklist.length) {
     const done = card.checklist.filter((i) => i.done).length;
@@ -494,6 +517,7 @@ function renderCard(card, col) {
   li.append(...[
     renderLabelChips(card),
     el('div', { className: 'card-title' }, open),
+    !col.done && nextStep(card) && el('div', { className: 'next-step', title: 'Next step' }, icon('next'), nextStep(card)),
     meta.childElementCount ? meta : null,
     el('button', {
       type: 'button',
@@ -911,6 +935,8 @@ function openFilter() {
       el('div', {}, el('div', { className: 'field-label', textContent: 'Due' }),
         seg([['', 'Any'], ['overdue', 'Overdue'], ['today', 'Today'], ['week', 'Next 7 days'], ['none', 'No date']], filter.due,
           (v) => { filter.due = v; update(); })),
+      el('div', {}, el('div', { className: 'field-label', textContent: 'Size' }),
+        seg([['', 'Any'], ...Object.entries(SIZES)], filter.size, (v) => { filter.size = v; update(); })),
       filterCount(filter) ? el('button', { type: 'button', className: 'link-btn', textContent: 'Clear all filters', onclick: clearFilters }) : ''
     );
   };
@@ -945,6 +971,7 @@ function fillCardDialog() {
   renderImportancePicker(card);
   renderCardLabels(card);
   renderChecklist(card);
+  renderCardExtras(card);
 }
 
 function renderImportancePicker(card) {
@@ -1204,6 +1231,14 @@ function bindBoards() {
   };
 }
 
+/* ---------- Sidebar ---------- */
+
+function toggleSidebar() {
+  state.settings.sidebarCollapsed = !state.settings.sidebarCollapsed;
+  persist();
+  renderSidebar();
+}
+
 /* ---------- Panning ---------- */
 
 // Scrollbars are hidden, so dragging the empty board background scrolls it.
@@ -1238,6 +1273,7 @@ function bindKeys() {
 
     if (ctrl && !inField && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (ctrl && !inField && e.key === 'y') { e.preventDefault(); redo(); return; }
+    if (ctrl && (e.key === 'b' || e.key === 'B')) { e.preventDefault(); toggleSidebar(); return; }
     if (ctrl && !inField && e.key === 'a' && view === 'board') {
       e.preventDefault();
       selectAll(board().columns.flatMap(visibleCards));
@@ -1245,7 +1281,8 @@ function bindKeys() {
     }
     if (inField || ctrl || e.altKey) return;
 
-    if (e.key === '/') { e.preventDefault(); $('search').focus(); }
+    if (e.key === '/') { e.preventDefault(); if (view !== 'board') { view = 'board'; render(); } $('search').focus(); }
+    else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); startWhatNow(); }
     else if (e.key === '?') { e.preventDefault(); $('help-dialog').showModal(); }
     else if ((e.key === 'n' || e.key === 'N') && view === 'board') {
       e.preventDefault();
@@ -1268,7 +1305,7 @@ function checkReminders() {
   state.settings.lastReminder = t;
   persist();
   if (!overdue && !dueToday) return;
-  const parts = [dueToday && `${plural(dueToday, 'card')} due today`, overdue && `${plural(overdue, 'card')} overdue`].filter(Boolean);
+  const parts = [dueToday && `${plural(dueToday, 'card')} due today`, overdue && `${plural(overdue, 'card')} from earlier still open`].filter(Boolean);
   const n = new Notification('Kanban', { body: parts.join(', ') + '.' });
   n.onclick = () => {
     window.storage.focus();
@@ -1304,8 +1341,11 @@ async function init() {
   bindLabels();
   bindKeys();
   bindPan();
+  bindFocus();
+  $('collapse-btn').onclick = toggleSidebar;
   render();
   if (res.error) toast(res.error, { error: true });
+  else offerResume();
 
   $('version').textContent = 'v' + (await window.storage.version());
   setTimeout(checkReminders, 3000);

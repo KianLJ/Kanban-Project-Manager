@@ -2,7 +2,7 @@
 /* global state, board, selected, selectedCards, findCard, moveCard, IMPORTANCE, impGlyph, el, icon, plural,
    openPopover, closePopover, commit, render, toast, undoAction, openCard, toggleSelect, duplicateCard,
    saveAsTemplate, archiveCards, labelPickerFor, toggleLabelOnCards, switchBoard, confirmDialog, newBoard,
-   cloneBoard, exportBoards, addDays, today, view, $ */
+   cloneBoard, exportBoards, addDays, today, view, $, SIZES, openFocus, planCardIds, toggleTodayPlan */
 
 const menuItem = (text, onclick, cls = '') =>
   el('button', { type: 'button', className: 'menu-item ' + cls, textContent: text, onclick });
@@ -45,10 +45,23 @@ function openCardMenu(point, cardId, boardId) {
       onclick: () => { for (const c of targets()) c.importance = i; done(); },
     }, el('span', { className: `imp imp-${i}` }, impGlyph(i)))));
 
+  const sizes = el('div', { className: 'menu-row', role: 'group', ariaLabel: 'Size' },
+    ...[['', 'No size'], ...Object.entries(SIZES)].map(([v, name]) => el('button', {
+      type: 'button',
+      className: 'menu-item',
+      textContent: name,
+      ariaPressed: String(!many && card.size === v),
+      onclick: () => { for (const c of targets()) c.size = v; done(); },
+    })));
+  const inPlan = planCardIds().includes(card.id);
+
   openPopover(point, el('div', { className: 'card-menu' },
     menuHeading(many ? `${selected.size} selected cards` : card.title),
     !many && menuItem('Open', () => openCard(card.id, b.id)),
+    !many && menuItem('Focus on this card', () => { closePopover(); openFocus(b.id, card.id); }),
+    !many && menuItem(inPlan ? 'Remove from Today’s 3' : 'Add to Today’s 3', () => { closePopover(); toggleTodayPlan(b.id, card.id); }),
     importance,
+    sizes,
     menuItem('Labels…', () => openPopover(point, labelPickerFor(targets, (id) => {
       toggleLabelOnCards(targets(), id);
       commit();

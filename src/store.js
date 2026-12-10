@@ -8,8 +8,14 @@ const IMPORTANCE = ['None', 'Low', 'Medium', 'High', 'Critical'];
 
 const newLabel = (name, color) => ({ id: uid(), name, color });
 
+// Rough card sizes, for time blindness: pick a quick one when energy is low.
+const SIZES = { '5m': '5 min', '30m': '30 min', '2h': '2 h' };
+const PLAN_MAX = 3; // "Today's 3"
+
+
 function newBoard(name) {
   const columns = ['To Do', 'Doing', 'Done'].map((n) => newColumn(n));
+  columns[1].wipLimit = 3; // starting fewer things at once is the point
   columns[2].done = true;
   return {
     id: uid(),
@@ -28,12 +34,19 @@ function newColumn(name, row = 0) {
 }
 
 function newCard(title) {
-  return { id: uid(), title, desc: '', labels: [], importance: 0, due: '', checklist: [], archived: false };
+  return { id: uid(), title, desc: '', labels: [], importance: 0, due: '', checklist: [], archived: false,
+    size: '', timeSpent: 0, doneAt: '' };
 }
 
 // Upgrade data saved by older versions. Safe to run on already-current data.
 function migrate(state) {
-  state.settings = { theme: 'system', lastReminder: '', ...state.settings };
+  state.settings = {
+    theme: 'system', lastReminder: '', focusMinutes: 15, lastFocus: null, sidebarCollapsed: false,
+    plan: { date: '', ids: [] }, ...state.settings,
+  };
+  // One time: give existing Doing lists the new default limit of 3, unless they already have one.
+  const applyDoingLimit = state.boards && !state.settings.doingLimitApplied;
+  state.settings.doingLimitApplied = true;
   for (const board of state.boards) {
     if (!board.labels) {
       // v0.1/v0.2 stored label colors directly on cards; turn each color into a board label.
@@ -58,10 +71,15 @@ function migrate(state) {
       col.color ??= '';
       col.row ??= 0;
       col.wipLimit ??= 0;
+      if (applyDoingLimit && !col.wipLimit && /^doing$/i.test(col.name.trim())) col.wipLimit = 3;
       col.done ??= /^done$/i.test(col.name.trim());
       for (const card of col.cards) {
         card.importance ??= 0;
         card.archived ??= false;
+        card.size ??= '';
+        card.timeSpent ??= 0;
+        // Cards finished before v0.6 have no date: 'before' keeps them out of "done today".
+        card.doneAt ??= col.done ? 'before' : '';
       }
     }
   }
@@ -148,10 +166,10 @@ function dueStatus(due, today) {
   return due <= addDays(today, 2) ? 'soon' : '';
 }
 
-const emptyFilter = () => ({ text: '', labels: [], minImportance: 0, due: '' });
+const emptyFilter = () => ({ text: '', labels: [], minImportance: 0, due: '', size: '' });
 
 const filterCount = (f) =>
-  (f.text.trim() ? 1 : 0) + (f.labels.length ? 1 : 0) + (f.minImportance ? 1 : 0) + (f.due ? 1 : 0);
+  (f.text.trim() ? 1 : 0) + (f.labels.length ? 1 : 0) + (f.minImportance ? 1 : 0) + (f.due ? 1 : 0) + (f.size ? 1 : 0);
 
 // f.labels matches cards with any of the chosen labels. f.due: '', overdue, today, week, none.
 function matchesFilter(card, f, today) {
@@ -163,6 +181,7 @@ function matchesFilter(card, f, today) {
   if (f.due === 'today' && card.due !== today) return false;
   if (f.due === 'week' && !(card.due && card.due <= addDays(today, 7))) return false;
   if (f.due === 'none' && card.due) return false;
+  if (f.size && card.size !== f.size) return false;
   return true;
 }
 
@@ -249,7 +268,8 @@ function wipState(col) {
 }
 
 function copyCard(card) {
-  return { ...card, id: uid(), labels: [...card.labels], checklist: card.checklist.map((i) => ({ ...i })), archived: false };
+  return { ...card, id: uid(), labels: [...card.labels], checklist: card.checklist.map((i) => ({ ...i })), archived: false,
+    timeSpent: 0, doneAt: '' };
 }
 
 function templateFromCard(card, name) {
@@ -260,12 +280,13 @@ function templateFromCard(card, name) {
     desc: card.desc,
     labels: [...card.labels],
     importance: card.importance,
+    size: card.size,
     checklist: card.checklist.map((i) => ({ text: i.text, done: false })),
   };
 }
 
 function cardFromTemplate(t) {
-  return { ...newCard(t.title), desc: t.desc, labels: [...t.labels], importance: t.importance,
+  return { ...newCard(t.title), desc: t.desc, labels: [...t.labels], importance: t.importance, size: t.size || '',
     checklist: t.checklist.map((i) => ({ text: i.text, done: false })) };
 }
 
@@ -295,7 +316,76 @@ const hexColor = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v 
 const isoDate = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
 const int = (v, min, max) => (Number.isInteger(v) ? Math.min(max, Math.max(min, v)) : min);
 const arr = (v) => (Array.isArray(v) ? v : []);
+const size = (v) => (Object.hasOwn(SIZES, v) ? v : '');
 const checklist = (v) => arr(v).filter((i) => i && typeof i.text === 'string').map((i) => ({ text: str(i.text, 500), done: i.done === true }));
+
+/* ---------- Focus helpers ---------- */
+
+// The first unchecked checklist item: the card's next physical action.
+const nextStep = (card) => card.checklist.find((i) => !i.done && i.text.trim())?.text ?? '';
+
+// Score for "What now?": urgent first, then important, then things already started, then quick ones.
+function focusScore({ col, card }, today, cols) {
+  let s = card.importance * 15;
+  if (isOverdue(card.due, today)) s += 100;
+  else if (card.due === today) s += 80;
+  else if (card.due && card.due <= addDays(today, 2)) s += 50;
+  else if (card.due && card.due <= addDays(today, 7)) s += 20;
+  if (cols.indexOf(col) > 0) s += 10; // past the first list: already in progress
+  if (card.size === '5m') s += 6;
+  else if (card.size === '30m') s += 3;
+  return s;
+}
+
+// Best open card to work on now, skipping ids already offered. Plan cards win when there is a plan.
+function pickNext(boards, today, skip = [], planIds = []) {
+  let best = null;
+  let bestScore = -Infinity;
+  for (const item of openCards(boards)) {
+    if (skip.includes(item.card.id)) continue;
+    const score = focusScore(item, today, item.board.columns) + (planIds.includes(item.card.id) ? 1000 : 0);
+    if (score > bestScore) { best = item; bestScore = score; }
+  }
+  return best;
+}
+
+// Keep card.doneAt in step with done lists. Returns how many cards were newly finished.
+function stampDone(boards, today) {
+  let finished = 0;
+  for (const board of boards) {
+    for (const col of board.columns) {
+      for (const card of col.cards) {
+        if (col.done && !card.doneAt) { card.doneAt = today; finished++; }
+        else if (!col.done && card.doneAt) card.doneAt = '';
+      }
+    }
+  }
+  return finished;
+}
+
+const doneToday = (boards, today) => boards.reduce((n, b) => n + b.columns.filter((c) => c.done)
+  .reduce((m, c) => m + c.cards.filter((k) => !k.archived && k.doneAt === today).length, 0), 0);
+
+// Today's plan, resolved to cards that still exist. Stale plans (another day) resolve to nothing.
+function planItems(boards, plan, today) {
+  if (!plan || plan.date !== today) return [];
+  return plan.ids.map(({ boardId, cardId }) => {
+    const board = boards.find((b) => b.id === boardId);
+    const found = board && findCard(board, cardId);
+    return found && !found.card.archived ? { board, col: found.col, card: found.card } : null;
+  }).filter(Boolean);
+}
+
+// Add or remove a card from today's plan. Returns false when the plan is already full.
+function togglePlan(settings, today, boardId, cardId) {
+  if (settings.plan.date !== today) settings.plan = { date: today, ids: [] };
+  const ids = settings.plan.ids;
+  const i = ids.findIndex((x) => x.cardId === cardId);
+  if (i >= 0) { ids.splice(i, 1); return true; }
+  if (ids.length >= PLAN_MAX) return false;
+  ids.push({ boardId, cardId });
+  return true;
+}
 
 // Rebuild one imported board from untrusted JSON: keep only known fields with the right types.
 function sanitizeBoard(raw) {
@@ -312,20 +402,24 @@ function sanitizeBoard(raw) {
     createdAt: isoDate(raw.createdAt),
     templates: arr(raw.templates).filter((t) => t && typeof t.title === 'string').map((t) => ({
       id: uid(), name: str(t.name, 200) || str(t.title, 200), title: str(t.title, 500), desc: str(t.desc),
-      labels: cardLabels(t.labels), importance: int(t.importance, 0, 4), checklist: checklist(t.checklist),
+      labels: cardLabels(t.labels), importance: int(t.importance, 0, 4), checklist: checklist(t.checklist), size: size(t.size),
     })),
-    columns: arr(raw.columns).filter((c) => c && typeof c.name === 'string').map((c) => ({
+    columns: arr(raw.columns).filter((c) => c && typeof c.name === 'string').map((c) => {
+      const done = typeof c.done === 'boolean' ? c.done : /^done$/i.test(c.name.trim());
+      return {
       id: uid(),
       name: str(c.name, 200),
       color: hexColor(c.color),
       row: int(c.row, 0, 1000),
       wipLimit: int(c.wipLimit, 0, 999),
-      done: typeof c.done === 'boolean' ? c.done : /^done$/i.test(c.name.trim()),
+      done,
       cards: arr(c.cards).filter((k) => k && typeof k.title === 'string').map((k) => ({
         id: uid(), title: str(k.title, 500), desc: str(k.desc), labels: cardLabels(k.labels),
         importance: int(k.importance, 0, 4), due: isoDate(k.due), checklist: checklist(k.checklist), archived: k.archived === true,
+        size: size(k.size), timeSpent: int(k.timeSpent, 0, 1e8), doneAt: isoDate(k.doneAt) || (done ? 'before' : ''),
       })),
-    })),
+      };
+    }),
   };
   if (!legacy) board.labels = labels;
   return board;
@@ -345,14 +439,14 @@ function parseImport(text) {
     throw new Error('This file does not contain any Kanban boards.');
   }
   const boards = raw.map(sanitizeBoard);
-  migrate({ boards });
+  migrate({ boards, settings: { doingLimitApplied: true } }); // keep imported limits as they are
   for (const b of boards) compactRows(b);
   return boards.map((b) => cloneBoard(b));
 }
 
 if (typeof module !== 'undefined') {
   module.exports = {
-    PALETTE, IMPORTANCE, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard,
+    PALETTE, IMPORTANCE, SIZES, PLAN_MAX, nextStep, pickNext, stampDone, doneToday, planItems, togglePlan, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard,
     rowsOf, moveColumn, compactRows, toggleLabelOnCards, moveItem, isOverdue, addDays, dueStatus,
     emptyFilter, filterCount, matchesFilter, createHistory, dueSummary, todayItems, sortCards, openCount,
     wipState, copyCard, templateFromCard, cardFromTemplate, cloneBoard, exportBoards, parseImport,
