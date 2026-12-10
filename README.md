@@ -67,8 +67,9 @@ remembers its note: the card shows "From the note ...", and the note lists its c
 ### Lecture slides and documents
 
 Press **Attach slides** in a note (or drop files onto it on the PC) to add PowerPoint (`.pptx`) or Word (`.docx`)
-files. Click a file to read it beside the note: slides become tidy cards with their bullets, tables, pictures and
-speaker notes, and Word files read as one page. **Add to note** copies a slide's points into your note. Note search
+files. Click a file to read it beside the note. Slides are drawn as they look in PowerPoint: pictures (with their crop),
+text, shapes, arrows, the template's background and design, tables, charts and SmartArt, each in its place. Switch to
+**Text** for tidy cards with each slide's bullets, tables, pictures and speaker notes. Word files read as one page. **Add to note** copies a slide's points into your note. Note search
 also finds text inside attached files.
 
 The readable text syncs to your other devices. The original file and its pictures stay on the device that added them

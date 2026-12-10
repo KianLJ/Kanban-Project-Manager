@@ -90,7 +90,10 @@ function renderNotes() {
       toast('Added to your note');
     },
   });
+  const was = document.querySelector('.doc-reader');
+  const scroll = was && reader && was.dataset.view === reader.dataset.view ? was.querySelector('.doc-scroll').scrollTop : 0;
   keepFocus(() => $('rows').replaceChildren(el('div', { className: 'notes-page' + (doc ? ' with-doc' : '') }, doc ? reader : list, main)));
+  if (scroll) reader.querySelector('.doc-scroll').scrollTop = scroll; // adding a slide to the note keeps your place
 }
 
 function renderNoteEditor(b, note) {

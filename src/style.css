@@ -1024,8 +1024,27 @@ ul.doc-list .lvl2, ul.doc-list .lvl3, ul.doc-list .lvl4 { list-style-type: squar
 .doc-notes summary { cursor: pointer; font-weight: 600; font-size: 13px; }
 .doc-notes p { margin: 6px 0 0; white-space: pre-line; }
 
+/* Slides drawn as they look: laid out at full size in CSS pixels, scaled to the card by slides.js */
+.doc-mode { flex-wrap: nowrap; }
+.doc-slide.drawn { padding: 10px 12px 12px; }
+.sv-frame { position: relative; width: 100%; overflow: hidden; background: #fff; border-radius: var(--r-sm); box-shadow: 0 0 0 1px var(--border); }
+.sv-canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; overflow: hidden; font-size: 24px; line-height: 1.2; font-family: Calibri, Carlito, "Segoe UI", Helvetica, Arial, sans-serif; text-align: left; }
+.sv-shape { position: absolute; }
+.sv-shape > svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.sv-fill { position: absolute; inset: 0; box-sizing: content-box; }
+.sv-pic { overflow: hidden; }
+.sv-pic img { position: absolute; max-width: none; max-height: none; }
+.sv-text { position: absolute; inset: 0; display: flex; flex-direction: column; white-space: pre-wrap; overflow-wrap: break-word; }
+.sv-cell-text { position: static; display: block; }
+.doc-slide .sv-p { margin: 0; }
+.sv-bu { display: inline-block; text-indent: 0; }
+.sv-table { position: absolute; border-collapse: collapse; table-layout: fixed; }
+.sv-table td { overflow: hidden; }
+.sv-fail { padding: 16px; }
+.doc-missing { margin: 0; }
+
 @media (max-width: 1000px) {
-  .notes-page.with-doc { grid-template-columns: 1fr; }
+  .notes-page, .notes-page.with-doc { grid-template-columns: 1fr; }
   .doc-reader { position: static; height: 55vh; height: 55dvh; }
   .doc-page { padding: 16px 18px; }
   .note-list { position: static; }

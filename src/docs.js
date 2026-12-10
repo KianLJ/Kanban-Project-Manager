@@ -2,7 +2,7 @@
    The readable text (slides, headings, bullets, tables, speaker notes) is stored on the note and syncs. The original
    file and its pictures are kept in this device's IndexedDB: they are too big for the sync gist.
    No libraries: .pptx and .docx are zip files of XML, read with DecompressionStream and DOMParser. */
-/* global el, icon, toast */
+/* global el, icon, toast, render, SlideView */
 
 const DOC_TYPES = {
   pptx: { label: 'Slides', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' },
@@ -292,6 +292,7 @@ async function cleanDocStore(boards) {
   for (const key of await docStore.keys()) if (!live.has(String(key).split(':')[0])) await docStore.del(key);
 }
 
+let slideMode = 'slides'; // PowerPoint files: 'slides' (drawn as they look) or 'text' (tidy reading view)
 const blobUrls = new Map();
 async function blobUrl(key) {
   if (!blobUrls.has(key)) {
@@ -353,19 +354,31 @@ const docText = (f) => (f.doc.slides
 function renderDocReader(f, { onClose, onTake }) {
   const body = el('div', { className: 'doc-scroll' });
   let jump = null;
+  let modeSwitch = null;
   if (f.kind === 'pptx') {
     const slides = f.doc.slides;
+    const asText = (s) => [
+      s.title ? el('h3', { className: 'doc-slide-title', textContent: s.title }) : '',
+      ...renderBlocks(f, s.blocks),
+      !s.title && !s.blocks.length ? el('p', { className: 'muted small', textContent: 'No text on this slide.' }) : ''];
+    const drawn = slideMode === 'slides';
+    const frames = [];
     body.append(...slides.map((s, i) => {
-      const card = el('section', { className: 'doc-slide', id: `slide-${f.id}-${i + 1}`, ariaLabel: `Slide ${i + 1}` },
+      let content = asText(s);
+      if (drawn) {
+        const fr = el('div', { className: 'sv-frame' });
+        fr.style.aspectRatio = SlideView.ratio(f.id) || '16 / 9';
+        frames.push(fr);
+        content = [fr];
+      }
+      const card = el('section', { className: 'doc-slide' + (drawn ? ' drawn' : ''), id: `slide-${f.id}-${i + 1}`, ariaLabel: `Slide ${i + 1}` },
         el('div', { className: 'doc-slide-head' },
           el('span', { className: 'doc-slide-n', textContent: `Slide ${i + 1}` }),
           el('button', {
             type: 'button', className: 'btn-quiet doc-take', title: 'Copy this slide into your note',
             onclick: () => onTake([`# Slide ${i + 1}${s.title ? ': ' + s.title : ''}`, ...plainBlocks(s.blocks.filter((b) => b.k !== 'tbl')).map((t) => '- ' + t.replace(/\n/g, ' ')), '']),
           }, icon('plus'), 'Add to note')),
-        s.title ? el('h3', { className: 'doc-slide-title', textContent: s.title }) : '',
-        ...renderBlocks(f, s.blocks),
-        !s.title && !s.blocks.length ? el('p', { className: 'muted small', textContent: 'No text on this slide.' }) : '',
+        ...content,
         s.notes ? el('details', { className: 'doc-notes' }, el('summary', { textContent: 'Speaker notes' }), el('p', { textContent: s.notes })) : '');
       return card;
     }));
@@ -376,6 +389,18 @@ function renderDocReader(f, { onClose, onTake }) {
       }, ...slides.map((s, i) => el('option', { value: i + 1, textContent: `${i + 1}. ${(s.title || 'Untitled slide').slice(0, 60)}` })));
     }
     if (!slides.length) body.append(el('p', { className: 'muted', textContent: 'No slides found in this file.' }));
+    if (drawn && frames.length) {
+      SlideView.mount(f.id, frames, () => {
+        // The original is on another device: show the text instead
+        frames.forEach((fr, i) => fr.replaceWith(...asText(slides[i])));
+        body.prepend(el('p', { className: 'muted small doc-missing', textContent: 'Slide pictures need the original file, which is on the device it was added from. Showing the text.' }));
+      });
+    }
+    modeSwitch = el('div', { className: 'seg doc-mode', role: 'group', ariaLabel: 'Show slides as' },
+      ...[['slides', 'Slides'], ['text', 'Text']].map(([m, label]) => el('button', {
+        type: 'button', textContent: label, ariaPressed: String(slideMode === m),
+        onclick: () => { slideMode = m; render(); },
+      })));
   } else {
     body.append(el('article', { className: 'doc-page' }, ...renderBlocks(f, f.doc.blocks)));
     if (!f.doc.blocks.length) body.append(el('p', { className: 'muted', textContent: 'No text found in this document.' }));
@@ -383,12 +408,15 @@ function renderDocReader(f, { onClose, onTake }) {
   if (f.doc.cut) body.append(el('p', { className: 'muted small', textContent: 'This file is very long: only the first part is shown. Save the original to read the rest.' }));
 
   const count = f.kind === 'pptx' ? `${f.doc.slides.length} slides` : DOC_TYPES.docx.label;
-  return el('section', { className: 'doc-reader', ariaLabel: f.name },
+  const reader = el('section', { className: 'doc-reader', ariaLabel: f.name },
     el('header', { className: 'doc-reader-head' },
       icon(f.kind === 'pptx' ? 'slides' : 'doc'),
       el('div', { className: 'doc-reader-name' }, el('strong', { textContent: f.name }), el('span', { className: 'muted small', textContent: count })),
+      modeSwitch,
       jump,
       el('button', { type: 'button', className: 'btn-quiet note-tool', title: 'Save the original file', ariaLabel: 'Save the original file', onclick: () => saveOriginal(f) }, icon('download')),
       el('button', { type: 'button', className: 'btn-quiet note-tool', title: 'Close', ariaLabel: 'Close document', onclick: onClose }, icon('x'))),
     body);
+  reader.dataset.view = f.id + ':' + (f.kind === 'pptx' ? slideMode : 'page');
+  return reader;
 }
