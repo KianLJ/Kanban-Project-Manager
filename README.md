@@ -57,7 +57,10 @@ the newer edit wins. The token is stored on the device only (never in exports). 
 
 ## Notes
 
-Each board has a **Notes** tab next to Board: one note per lecture or session, dated. Type with light formatting
+Each board has a **Notes** tab next to Board: one note per lecture or session, dated. The Notes page shows them as
+cards grouped **By week** or **By topic** (give a note a topic such as "Lectures" next to its title), with a search
+that also looks inside attached slides. Open a note to write; **All notes**, **Newer**/**Older** and **New note** sit
+above it, even with slides open. Type with light formatting
 (`# heading`, `- bullet`, `- [ ] to-do`, `**bold**`), or add a drawing and write with Apple Pencil. Once the Pencil
 touches a drawing, fingers on it are ignored, so a resting palm leaves no marks.
 

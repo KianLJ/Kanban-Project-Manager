@@ -41,7 +41,7 @@ function newCard(title) {
 
 // A lecture or session note. body is plain text with light markdown; sketches are Pencil drawings.
 function newNote(title, date) {
-  return { id: uid(), title, date, body: '', sketches: [], files: [] };
+  return { id: uid(), title, date, topic: '', body: '', sketches: [], files: [] };
 }
 
 // Upgrade data saved by older versions. Safe to run on already-current data.
@@ -75,7 +75,7 @@ function migrate(state) {
     board.desc ??= '';
     board.templates ??= [];
     board.notes ??= [];
-    for (const n of board.notes) { n.sketches ??= []; n.files ??= []; }
+    for (const n of board.notes) { n.sketches ??= []; n.files ??= []; n.topic ??= ''; }
     for (const col of board.columns) {
       col.color ??= '';
       col.row ??= 0;
@@ -602,7 +602,7 @@ function sanitizeBoard(raw) {
     id: uid(),
     name: str(raw.name, 200) || 'Imported board',
     notes: arr(raw.notes).filter((n) => n && noteIds.has(n.id)).map((n) => ({
-      id: noteIds.get(n.id), title: str(n.title, 300), date: isoDate(n.date), body: str(n.body, 500000), sketches: sketches(n.sketches),
+      id: noteIds.get(n.id), title: str(n.title, 300), date: isoDate(n.date), topic: str(n.topic, 100), body: str(n.body, 500000), sketches: sketches(n.sketches),
       files: docFiles(n.files),
     })),
     desc: str(raw.desc),

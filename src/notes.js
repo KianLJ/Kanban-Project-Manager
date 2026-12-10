@@ -29,11 +29,13 @@ function openNote(boardId, noteId) {
   render();
 }
 
-function addNote() {
+function addNote(topic = '') {
   const d = new Date();
   const note = newNote(`Session, ${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`, today());
+  note.topic = topic;
   board().notes.push(note);
   openNoteId = note.id;
+  openDocId = null;
   notePreview = false;
   noteQuery = '';
   commit();
@@ -43,44 +45,112 @@ function addNote() {
   title?.select();
 }
 
+const showAllNotes = () => { openNoteId = null; openDocId = null; render(); };
+const noteTopics = (b = board()) => [...new Set(b.notes.map((n) => n.topic?.trim()).filter(Boolean))].sort((x, y) => x.localeCompare(y));
+
+/* ---------- Grouping ---------- */
+
+const parseDay = (iso) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); };
+const isoDay = (d) => d.toLocaleDateString('en-CA');
+// Monday of the week a date falls in
+const weekOf = (iso) => { const d = parseDay(iso); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return isoDay(d); };
+
+function weekLabel(monday) {
+  const thisWeek = weekOf(today());
+  const last = parseDay(thisWeek); last.setDate(last.getDate() - 7);
+  if (monday === thisWeek) return 'This week';
+  if (monday === isoDay(last)) return 'Last week';
+  if (monday > thisWeek) return 'Coming up';
+  const d = parseDay(monday);
+  return `Week of ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) })}`;
+}
+
+// [[heading, notes, topic?]] newest first; by week, or by topic A to Z with untopicked notes last
+function groupNotes(notes, by) {
+  const groups = new Map();
+  for (const n of notes) {
+    const key = by === 'topic' ? n.topic?.trim() || '' : n.date ? weekOf(n.date) : '';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(n);
+  }
+  const keys = [...groups.keys()].sort((a, b) => (!a) - (!b) || (by === 'topic' ? a.localeCompare(b) : b.localeCompare(a)));
+  return keys.map((k) => [by === 'topic' ? k || 'No topic' : k ? weekLabel(k) : 'No date', groups.get(k), k]);
+}
+
+// The first few lines of a note as plain text, for its card
+const noteSnippet = (n) => n.body.split('\n').map(plainLine).filter(Boolean).slice(0, 4).join('\n');
+
 /* ---------- Page ---------- */
 
 function renderNotes() {
   const b = board();
+  const note = currentNote();
+  if (!note) openDocId = null;
+  keepFocus(() => $('rows').replaceChildren(note ? renderNotePage(b, note) : renderNotesHome(b)));
+  if (note && pendingScroll) { document.querySelector('.doc-scroll').scrollTop = pendingScroll; }
+  pendingScroll = 0;
+}
+let pendingScroll = 0;
+
+function renderNotesHome(b) {
   const all = boardNotes(b);
-  if (!currentNote()) openNoteId = all[0]?.id || null;
+  const by = state.settings.notesGroup === 'topic' ? 'topic' : 'week';
   const q = noteQuery.trim().toLowerCase();
-  const shown = q ? all.filter((n) => [n.title, n.body, ...(n.files || []).map(docText)].join('\n').toLowerCase().includes(q)) : all;
+  const shown = q ? all.filter((n) => [n.title, n.topic, n.body, ...(n.files || []).map(docText)].join('\n').toLowerCase().includes(q)) : all;
 
   const search = el('input', {
-    type: 'search', placeholder: 'Search notes', ariaLabel: 'Search notes', value: noteQuery,
+    type: 'search', placeholder: 'Search notes and slides', ariaLabel: 'Search notes', value: noteQuery, className: 'notes-search',
     oninput: (e) => { noteQuery = e.target.value; keepFocus(renderNotes); },
   });
   search.dataset.key = 'note-search';
+  const groupSwitch = el('div', { className: 'seg', role: 'group', ariaLabel: 'Group notes by' },
+    ...[['week', 'By week'], ['topic', 'By topic']].map(([k, label]) => el('button', {
+      type: 'button', textContent: label, ariaPressed: String(by === k),
+      onclick: () => { state.settings.notesGroup = k; commit(); render(); },
+    })));
+  const bar = el('div', { className: 'notes-bar' },
+    el('h2', { className: 'notes-heading' }, 'Notes', el('span', { className: 'muted', textContent: all.length ? ` ${all.length}` : '' })),
+    all.length ? search : '', all.length ? groupSwitch : '',
+    el('button', { type: 'button', className: 'btn-primary notes-new', onclick: () => addNote() }, icon('plus'), 'New note'));
 
-  const list = el('nav', { className: 'note-list', ariaLabel: 'Notes' },
-    el('button', { type: 'button', className: 'btn-primary', onclick: addNote }, icon('plus'), 'New note'),
-    all.length > 3 ? search : '',
-    el('ul', {}, ...shown.map((n) => {
-      const cards = noteCards(b, n.id).length;
-      return el('li', {}, el('button', {
-        type: 'button',
-        className: 'note-item' + (n.id === openNoteId ? ' active' : ''),
-        ariaCurrent: n.id === openNoteId ? 'page' : null,
-        onclick: () => { openNoteId = n.id; render(); },
-      },
-      el('span', { className: 'note-item-title', textContent: n.title || 'Untitled note' }),
-      el('span', { className: 'note-item-meta', textContent: [n.date && formatDue(n.date), cards && plural(cards, 'card')].filter(Boolean).join(' · ') })));
-    })),
-    q && !shown.length ? el('p', { className: 'muted small', textContent: 'No notes match.' }) : '');
+  if (!all.length) {
+    return el('div', { className: 'notes-home' }, bar, el('div', { className: 'state-msg' },
+      el('p', { textContent: 'Notes for this board live here: one per lecture or session.' }),
+      el('p', { className: 'muted small', textContent: 'Write as you listen, attach the slides, and turn any line into a card on the board.' }),
+      el('button', { type: 'button', className: 'btn-primary', onclick: () => addNote() }, icon('plus'), 'Start a note')));
+  }
+  const sections = groupNotes(shown, by).map(([heading, notes, key]) => el('section', { className: 'notes-group', ariaLabel: heading },
+    el('div', { className: 'notes-group-head' },
+      el('h3', { textContent: heading }), el('span', { className: 'muted small', textContent: plural(notes.length, 'note') }),
+      by === 'topic' && key ? el('button', { type: 'button', className: 'btn-quiet notes-add-here', title: `New note in ${key}`, onclick: () => addNote(key) }, icon('plus'), 'Add') : ''),
+    el('ul', { className: 'note-grid' }, ...notes.map((n) => el('li', {}, renderNoteCard(b, n, by))))));
+  return el('div', { className: 'notes-home' }, bar,
+    q && !shown.length ? el('p', { className: 'muted', textContent: 'No notes match.' }) : '',
+    ...sections);
+}
 
-  const note = currentNote();
-  const main = note ? renderNoteEditor(b, note) : el('div', { className: 'state-msg' },
-    el('p', { textContent: 'Notes for this board live here: one per lecture or session.' }),
-    el('p', { className: 'muted small', textContent: 'Write as you listen. Any line can become a card on the board.' }),
-    el('button', { type: 'button', className: 'btn-primary', onclick: addNote }, icon('plus'), 'Start a note'));
+function renderNoteCard(b, n, by) {
+  const cards = noteCards(b, n.id);
+  const done = cards.filter(({ col, card }) => isDone(col, card)).length;
+  const slides = n.files.filter((f) => f.kind === 'pptx').length, docs = n.files.length - slides;
+  const drawings = n.sketches.filter((s) => s.strokes.length).length;
+  const badge = (ic, text, label) => el('span', { className: 'note-badge', title: label }, icon(ic), text);
+  const snippet = noteSnippet(n);
+  return el('button', { type: 'button', className: 'note-card', onclick: () => { openNoteId = n.id; openDocId = null; notePreview = false; render(); } },
+    el('span', { className: 'note-card-top' },
+      el('span', { className: 'note-card-date', textContent: n.date ? parseDay(n.date).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) : 'No date' }),
+      by === 'week' && n.topic ? el('span', { className: 'note-topic', textContent: n.topic }) : ''),
+    el('span', { className: 'note-card-title', textContent: n.title || 'Untitled note' }),
+    snippet ? el('span', { className: 'note-card-snippet', textContent: snippet }) : el('span', { className: 'note-card-snippet muted', textContent: 'Nothing written yet' }),
+    el('span', { className: 'note-card-foot' },
+      slides ? badge('slides', slides, plural(slides, 'slide deck')) : '',
+      docs ? badge('doc', docs, plural(docs, 'document')) : '',
+      drawings ? badge('pen', drawings, plural(drawings, 'drawing')) : '',
+      cards.length ? badge('check', `${done}/${cards.length}`, `${done} of ${plural(cards.length, 'card')} done`) : ''));
+}
 
-  const doc = note?.files.find((f) => f.id === openDocId);
+function renderNotePage(b, note) {
+  const doc = note.files.find((f) => f.id === openDocId);
   const reader = doc && renderDocReader(doc, {
     onClose: () => { openDocId = null; render(); },
     onTake: (lines) => {
@@ -91,9 +161,21 @@ function renderNotes() {
     },
   });
   const was = document.querySelector('.doc-reader');
-  const scroll = was && reader && was.dataset.view === reader.dataset.view ? was.querySelector('.doc-scroll').scrollTop : 0;
-  keepFocus(() => $('rows').replaceChildren(el('div', { className: 'notes-page' + (doc ? ' with-doc' : '') }, doc ? reader : list, main)));
-  if (scroll) reader.querySelector('.doc-scroll').scrollTop = scroll; // adding a slide to the note keeps your place
+  pendingScroll = was && reader && was.dataset.view === reader.dataset.view ? was.querySelector('.doc-scroll').scrollTop : 0; // adding a slide keeps your place
+
+  const all = boardNotes(b);
+  const i = all.indexOf(note);
+  const step = (n) => n && el('button', { type: 'button', className: 'btn-quiet', title: n.title, onclick: () => { openNoteId = n.id; openDocId = null; render(); } });
+  const newer = step(all[i - 1]), older = step(all[i + 1]);
+  newer?.append(icon('back'), 'Newer');
+  older?.append('Older', icon('next'));
+  const bar = el('div', { className: 'notes-bar' },
+    el('button', { type: 'button', className: 'btn-quiet notes-back', onclick: showAllNotes }, icon('back'), 'All notes'),
+    el('span', { className: 'notes-bar-gap' }),
+    newer || '', older || '',
+    el('button', { type: 'button', className: 'btn-primary notes-new', onclick: () => addNote(note.topic || '') }, icon('plus'), 'New note'));
+  return el('div', { className: 'notes-page-wrap' }, bar,
+    el('div', { className: 'notes-page' + (doc ? ' with-doc' : '') }, doc ? reader : '', renderNoteEditor(b, note)));
 }
 
 function renderNoteEditor(b, note) {
@@ -101,12 +183,19 @@ function renderNoteEditor(b, note) {
     id: 'note-title', className: 'note-title', value: note.title, ariaLabel: 'Note title', placeholder: 'Untitled note',
     oninput: (e) => {
       note.title = e.target.value;
-      document.querySelector('.note-item.active .note-item-title').textContent = note.title || 'Untitled note';
       commit({ coalesce: true });
     },
   });
   title.dataset.key = 'note-title';
   const date = el('input', { type: 'date', value: note.date, ariaLabel: 'Date of the session', onchange: (e) => { note.date = e.target.value; commit(); render(); } });
+  // Topic groups notes on the Notes page, e.g. "Lectures", "Seminars" or a module name
+  const topic = el('input', {
+    className: 'note-topic-input', value: note.topic || '', placeholder: 'Topic', ariaLabel: 'Topic, for grouping notes', title: 'Topic, for grouping notes (e.g. Lectures)',
+    oninput: (e) => { note.topic = e.target.value.slice(0, 100); commit({ coalesce: true }); },
+  });
+  topic.setAttribute('list', 'note-topics');
+  topic.dataset.key = 'note-topic';
+  const topicList = el('datalist', { id: 'note-topics' }, ...noteTopics(b).map((t) => el('option', { value: t })));
 
   const body = el('textarea', {
     id: 'note-body', className: 'note-body', value: note.body, spellcheck: true,
@@ -140,7 +229,7 @@ function renderNoteEditor(b, note) {
       el('span', { className: 'muted small', textContent: f.kind === 'pptx' ? plural(f.doc.slides.length, 'slide') : 'Word' })),
     el('button', { type: 'button', className: 'btn-quiet note-file-x', title: 'Remove file', ariaLabel: `Remove ${f.name}`, onclick: () => removeFile(note, f) }, icon('x'))))) : '';
   const editor = el('article', { className: 'note-editor' },
-    el('div', { className: 'note-head' }, title, date),
+    el('div', { className: 'note-head' }, title, topic, topicList, date),
     files,
     tools,
     notePreview ? renderNotePreview(b, note) : body,
