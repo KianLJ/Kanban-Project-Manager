@@ -502,7 +502,7 @@ function renderCard(card, col) {
   const open = el('button', { type: 'button', className: 'card-open', textContent: card.title || 'Untitled card' });
   open.onclick = (e) => {
     if (e.shiftKey) selectRange(col, card.id);
-    else if (e.ctrlKey || e.metaKey) toggleSelect(card.id);
+    else if (e.ctrlKey || e.metaKey || selected.size) toggleSelect(card.id); // while selecting, a tap adds or removes
     else { selectAnchor = card.id; openCard(card.id); }
   };
   open.onkeydown = (e) => cardKeydown(e, card);
@@ -967,9 +967,11 @@ function openCard(id, boardId = state.activeId) {
   openCardId = id;
   cardBoardId = boardId;
   fillCardDialog();
+  // On touch, start on Close so the keyboard stays down until the user taps a field.
+  $('card-dialog').querySelector('[data-close]').autofocus = lastPointer === 'touch';
   $('card-dialog').showModal();
   autosize($('card-title'));
-  $('card-title').focus();
+  if (lastPointer !== 'touch') $('card-title').focus();
 }
 
 const cardBoard = () => state.boards.find((b) => b.id === cardBoardId) || board();
@@ -1281,28 +1283,44 @@ function bindPan() {
 
 /* ---------- Touch ---------- */
 
+let lastPointer = 'mouse'; // 'touch' on the iPad: the card dialog then opens without popping up the keyboard
+
 // Touch screens have no right-click: holding a finger still for half a second opens the same menu.
+// On iPad, holding a card also lifts it for dragging, so a card that is lifted and let go in place opens the menu too.
 function bindLongPress() {
   let timer = null;
   let start = null;
+  let lifted = null; // a card picked up by a touch drag: { moved }
   let swallowClick = false;
   const cancel = () => { clearTimeout(timer); timer = null; };
+  const far = (e) => Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10;
+  const openMenu = () => {
+    const t = start.target.closest?.('.card, .today-item, .column-header, #board-list button');
+    if (!t || start.target.closest('input, textarea')) return;
+    swallowClick = true; // lifting the finger must not also open the card
+    t.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: start.x, clientY: start.y }));
+  };
   document.addEventListener('pointerdown', (e) => {
+    lastPointer = e.pointerType;
+    swallowClick = false; // a drag ends with no click, so never carry this over to the next tap
     if (e.pointerType !== 'touch') return;
     start = { x: e.clientX, y: e.clientY, target: e.target };
     cancel();
-    timer = setTimeout(() => {
-      timer = null;
-      const t = start.target.closest?.('.card, .today-item, .column-header, #board-list button');
-      if (!t || start.target.closest('input, textarea')) return;
-      swallowClick = true; // lifting the finger must not also open the card
-      t.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: start.x, clientY: start.y }));
-    }, 500);
-  }, { passive: true });
-  document.addEventListener('pointermove', (e) => {
-    if (timer && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) cancel();
-  }, { passive: true });
-  for (const type of ['pointerup', 'pointercancel', 'dragstart']) document.addEventListener(type, cancel, { passive: true });
+    timer = setTimeout(() => { timer = null; openMenu(); }, 500);
+  }, { capture: true, passive: true });
+  document.addEventListener('pointermove', (e) => { if (timer && far(e)) cancel(); }, { passive: true });
+  for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, cancel, { passive: true });
+  document.addEventListener('dragstart', () => {
+    cancel();
+    lifted = lastPointer === 'touch' && start ? { moved: false } : null;
+  }, true);
+  for (const type of ['dragover', 'drop']) {
+    document.addEventListener(type, (e) => { if (lifted && (e.clientX || e.clientY) && far(e)) lifted.moved = true; }, true);
+  }
+  document.addEventListener('dragend', () => {
+    if (lifted && !lifted.moved) openMenu();
+    lifted = null;
+  }, true);
   document.addEventListener('click', (e) => {
     if (!swallowClick) return;
     swallowClick = false;

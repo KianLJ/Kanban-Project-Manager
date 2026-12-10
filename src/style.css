@@ -823,6 +823,11 @@ body[data-view="settings"] .back-btn { display: inline-flex; }
 /* Home Screen app on iPad: keep content out from under the status bar and window controls, which blur what sits behind them. */
 .web .sidebar { padding-top: env(safe-area-inset-top); padding-left: calc(10px + env(safe-area-inset-left)); padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
 .web main { padding-top: env(safe-area-inset-top); padding-right: env(safe-area-inset-right); padding-bottom: env(safe-area-inset-bottom); }
+/* iPadOS draws its close, minimise and full-screen buttons over the top of Home Screen apps without reporting
+   that space as a safe area, so leave a fixed band for them. */
+@media (display-mode: standalone) {
+  .web .sidebar, .web main { padding-top: max(env(safe-area-inset-top), 40px); }
+}
 .web body { height: 100dvh; }
 .web .drag { -webkit-app-region: none; }
 
