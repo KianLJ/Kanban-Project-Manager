@@ -55,6 +55,21 @@ changes. Edits to different cards on different devices all survive; if the same 
 the newer edit wins. The token is stored on the device only (never in exports). Build the web app locally with
 `npm run build:web` (output in `web-dist/`).
 
+## Notifications
+
+Click **Notifications** in the sidebar: a morning summary, reminders at a card's due time (set the time next to
+the due date), an afternoon nudge if Today's 3 are still open, and the focus timer. The desktop app and open
+browser tabs check every minute.
+
+For the iPad Home Screen app to get reminders while it is closed, a scheduled GitHub Action
+(`.github/workflows/notify.yml`, every 15 minutes, can run late) sends them by Web Push. One-time setup, in the repo's
+**Settings > Secrets and variables > Actions**:
+
+- `GIST_TOKEN`: a GitHub token with only the **gist** scope (the same kind sync uses).
+- `VAPID_PRIVATE_KEY`: the private push key. Its public half is in `src/notify.js`.
+
+GitHub pauses scheduled workflows after 60 days with no commits; re-enable it on the Actions tab if that happens.
+
 ## Develop
 
 ```powershell

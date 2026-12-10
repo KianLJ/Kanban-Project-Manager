@@ -63,7 +63,10 @@ function impGlyph(level) {
   return svg;
 }
 
-function formatDue(iso) {
+const formatTime = (hhmm) => new Date(`2000-01-01T${hhmm}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+function formatDue(iso, time = '') {
+  if (time) return `${formatDue(iso)} ${formatTime(time)}`;
   const t = today();
   if (iso === t) return 'Today';
   const d = new Date(iso + 'T00:00:00');
@@ -535,7 +538,7 @@ function renderCard(card, col) {
     const status = col.done ? '' : dueStatus(card.due, today()); // finished cards are never overdue
     const label = { overdue: 'Was due ', today: '', soon: 'Due soon: ', '': 'Due ' }[status];
     meta.append(el('span', { className: `meta due-chip ${status}`, title: label + card.due },
-      icon('cal'), status === 'overdue' ? `Was due ${formatDue(card.due)}` : formatDue(card.due)));
+      icon('cal'), status === 'overdue' ? `Was due ${formatDue(card.due)}` : formatDue(card.due, card.dueTime)));
   }
   if (card.checklist.length) {
     const done = card.checklist.filter((i) => i.done).length;
@@ -1041,6 +1044,8 @@ function fillCardDialog() {
   $('card-title').value = card.title;
   $('card-desc').value = card.desc;
   $('card-due').value = card.due;
+  $('card-due-time').value = card.dueTime || '';
+  $('card-due-time').hidden = !card.due;
   $('clear-due').hidden = !card.due;
   $('card-where').textContent = `In ${col.name}, on ${cardBoard().name}`;
   $('card-list').replaceChildren(...cardBoard().columns.map((c) => el('option', { value: c.id, textContent: c.name, selected: c === col })));
@@ -1104,11 +1109,15 @@ function bindCardDialog() {
   $('card-title').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('card-desc').focus(); } });
 
   $('card-due').onchange = () => {
-    currentCard().card.due = $('card-due').value;
-    $('clear-due').hidden = !$('card-due').value;
+    const card = currentCard().card;
+    card.due = $('card-due').value;
+    if (!card.due) { card.dueTime = ''; $('card-due-time').value = ''; }
+    $('clear-due').hidden = !card.due;
+    $('card-due-time').hidden = !card.due;
     commit();
     render();
   };
+  $('card-due-time').onchange = () => { currentCard().card.dueTime = $('card-due-time').value; commit(); render(); };
   $('clear-due').onclick = () => { $('card-due').value = ''; $('card-due').onchange(); };
 
   $('card-list').onchange = () => {
@@ -1494,25 +1503,6 @@ function bindKeys() {
   });
 }
 
-/* ---------- Due date reminders ---------- */
-
-function checkReminders() {
-  const t = today();
-  if (state.settings.lastReminder === t) return;
-  const { overdue, dueToday } = dueSummary(state.boards, t);
-  state.settings.lastReminder = t;
-  persist();
-  if (!overdue && !dueToday) return;
-  const parts = [dueToday && `${plural(dueToday, 'card')} due today`, overdue && `${plural(overdue, 'card')} from earlier still open`].filter(Boolean);
-  if (!('Notification' in window) || Notification.permission === 'denied') return; // iPad web app: reminders stay in Today
-  let n;
-  try { n = new Notification('Kanban', { body: parts.join(', ') + '.' }); } catch { return; }
-  n.onclick = () => {
-    window.storage.focus();
-    view = 'today';
-    render();
-  };
-}
 
 /* ---------- Start ---------- */
 
@@ -1559,9 +1549,8 @@ async function init() {
   } else offerResume();
   bindUpdates();
   bindSync();
+  bindNotify();
 
-  setTimeout(checkReminders, 3000);
-  setInterval(checkReminders, 15 * 60 * 1000); // catches the date changing while the app stays open
 }
 
 // Wait for menus.js and views.js, which load after this file.

@@ -26,3 +26,27 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.endsWith('/version.json')) return;
   e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request)));
 });
+
+// Reminders from the GitHub sender (scripts/push.js) while the app is closed.
+self.addEventListener('push', (e) => {
+  let n = {};
+  try { n = e.data.json(); } catch { n = { title: 'Kanban', body: e.data?.text() || '' }; }
+  e.waitUntil(self.registration.showNotification(n.title || 'Kanban', {
+    body: n.body, tag: n.tag, icon: 'icons/icon-192.png', data: { card: n.card, board: n.board },
+  }));
+});
+
+// Tapping a reminder opens the app on that card (or the Today view).
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const { card, board } = e.notification.data || {};
+  e.waitUntil((async () => {
+    const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (open.length) {
+      await open[0].focus();
+      open[0].postMessage({ type: 'open', card, board });
+    } else {
+      await self.clients.openWindow(card ? `./?card=${encodeURIComponent(card)}&board=${encodeURIComponent(board)}` : './');
+    }
+  })());
+});

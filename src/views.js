@@ -88,7 +88,7 @@ function renderTodayItem({ board: b, col, card }, t, { inPlan }) {
   if (card.due && !isDone(col, card)) {
     const status = dueStatus(card.due, t);
     meta.append(el('span', { className: `meta due-chip ${status}` }, icon('cal'),
-      status === 'overdue' ? `Was due ${formatDue(card.due)}` : formatDue(card.due)));
+      status === 'overdue' ? `Was due ${formatDue(card.due)}` : formatDue(card.due, card.dueTime)));
   }
 
   const btn = (text, ic, onclick, title = '') => {

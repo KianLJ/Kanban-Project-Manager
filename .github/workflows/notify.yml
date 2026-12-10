@@ -1,0 +1,33 @@
+# Sends Kanban reminders to devices whose app is closed (iPad Home Screen app), every 15 minutes.
+# One-time setup: repo Settings > Secrets and variables > Actions, add GIST_TOKEN and VAPID_PRIVATE_KEY.
+# GitHub can start scheduled runs late, and pauses them after 60 days without commits to the repo.
+name: Reminders
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reminders
+  cancel-in-progress: false
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      # Only web-push, in its own folder: the app's own dependencies (Electron) are not needed here.
+      - run: npm install --prefix "$RUNNER_TEMP/wp" web-push@3
+      - run: node scripts/push.js
+        env:
+          NODE_PATH: ${{ runner.temp }}/wp/node_modules
+          GIST_TOKEN: ${{ secrets.GIST_TOKEN }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}

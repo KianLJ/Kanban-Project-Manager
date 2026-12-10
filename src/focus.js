@@ -148,10 +148,8 @@ function timerDone() {
 }
 
 function notifyIfAway(body) {
-  if (document.hasFocus() || !('Notification' in window)) return;
-  let n;
-  try { n = new Notification('Kanban focus', { body }); } catch { return; }
-  n.onclick = () => window.storage.focus();
+  if (document.hasFocus() || !state.settings.notify?.on || !state.settings.notify.focus) return;
+  showNotification({ title: 'Kanban focus', body, tag: 'focus' });
 }
 
 // Two soft notes. Short and quiet on purpose: a cue, not an alarm.

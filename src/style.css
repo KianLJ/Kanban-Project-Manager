@@ -904,3 +904,24 @@ button.list-empty:hover { border-color: var(--accent); color: var(--text); }
 .filter-note { margin: 0; font-size: 13px; color: var(--text-2); }
 .filter-note .link-btn { font-size: 13px; }
 .overview .filter-note { grid-column: 1 / -1; }
+
+/* The done tick is a main action: larger, always shown, with a finger-sized hit area beyond the circle. */
+.card-tick { width: 26px; height: 26px; top: 7px; right: 7px; opacity: .7; }
+.card-tick .icon { width: 22px; height: 22px; }
+.card-tick::before { content: ""; position: absolute; inset: -9px; border-radius: 50%; }
+.card-tick:hover { opacity: 1; color: var(--accent); }
+.card:has(.card-tick) .card-title, .card:has(.card-tick) .card-labels { padding-right: 30px; }
+@media (pointer: coarse) {
+  .card-tick { width: 32px; height: 32px; top: 5px; right: 5px; }
+  .card-tick .icon { width: 26px; height: 26px; }
+  .card:has(.card-tick) .card-title, .card:has(.card-tick) .card-labels { padding-right: 38px; }
+}
+
+/* ---------- Notifications panel ---------- */
+
+.notify-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border); }
+.notify-row label { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.notify-row label input { margin-top: 3px; width: 18px; height: 18px; accent-color: var(--accent); }
+.notify-row label > span { display: flex; flex-direction: column; gap: 2px; }
+.notify-row input[type="time"] { width: 120px; }
+#card-due-time { width: 120px; }

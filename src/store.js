@@ -35,7 +35,7 @@ function newColumn(name, row = 0) {
 
 function newCard(title) {
   return { id: uid(), title, desc: '', labels: [], importance: 0, due: '', checklist: [], archived: false,
-    size: '', timeSpent: 0, doneAt: '', done: false };
+    size: '', timeSpent: 0, doneAt: '', done: false, dueTime: '' };
 }
 
 // Upgrade data saved by older versions. Safe to run on already-current data.
@@ -77,6 +77,7 @@ function migrate(state) {
       col.sortBy ??= '';
       for (const card of col.cards) {
         card.done ??= false;
+        card.dueTime ??= '';
         card.importance ??= 0;
         card.archived ??= false;
         card.size ??= '';
@@ -400,6 +401,41 @@ function planItems(boards, plan, today) {
   }).filter(Boolean);
 }
 
+/* ---------- Notifications ---------- */
+
+// Notification preferences for one device. Times are 'HH:MM' in that device's own clock; '' turns one off.
+const defaultNotify = () => ({ on: false, morning: '08:30', nudge: '15:00', dueTimes: true, focus: true });
+
+// What should be shown at `date` `time` (the device's local day and clock). Each item has a stable key, so the
+// caller sends it once and skips keys it has already sent. Shared by the app and the GitHub push sender.
+function notificationsDue(boards, plan, prefs, date, time) {
+  const out = [];
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  if (prefs.morning && time >= prefs.morning) {
+    const { overdue, dueToday } = dueSummary(boards, date);
+    if (overdue || dueToday) {
+      out.push({ key: `morning:${date}`, title: 'Good morning', tag: 'morning',
+        body: [dueToday && `${plural(dueToday, 'card')} due today`, overdue && `${plural(overdue, 'card')} from earlier still open`]
+          .filter(Boolean).join(', ') + '.' });
+    }
+  }
+  if (prefs.dueTimes) {
+    for (const { board, col, card } of openCards(boards)) {
+      if (card.due !== date || !card.dueTime || card.dueTime > time) continue;
+      out.push({ key: `due:${card.id}:${date}T${card.dueTime}`, title: card.title, tag: card.id, card: card.id, board: board.id,
+        body: `Due now. ${board.name}, ${col.name}.` });
+    }
+  }
+  if (prefs.nudge && time >= prefs.nudge) {
+    const open = planItems(boards, plan, date).filter((i) => !isDone(i.col, i.card));
+    if (open.length) {
+      out.push({ key: `nudge:${date}`, title: 'Today’s 3', tag: 'nudge',
+        body: `${open.length === 1 ? 'One is' : `${open.length} are`} still open. Next: ${open[0].card.title}` });
+    }
+  }
+  return out;
+}
+
 // Add or remove a card from today's plan. Returns false when the plan is already full.
 function togglePlan(settings, today, boardId, cardId, now = Date.now()) {
   if (settings.plan.date !== today) settings.plan = { date: today, ids: [] };
@@ -546,6 +582,7 @@ function sanitizeBoard(raw) {
         importance: int(k.importance, 0, 4), due: isoDate(k.due), checklist: checklist(k.checklist), archived: k.archived === true,
         size: size(k.size), timeSpent: int(k.timeSpent, 0, 1e8), doneAt: isoDate(k.doneAt) || (done || k.done === true ? 'before' : ''),
         done: k.done === true,
+        dueTime: /^\d{2}:\d{2}$/.test(k.dueTime) && k.due ? k.dueTime : '',
       })),
       };
     }),
@@ -579,7 +616,7 @@ if (typeof module !== 'undefined') {
     PALETTE, IMPORTANCE, SIZES, PLAN_MAX, nextStep, pickNext, stampDone, doneToday, planItems, togglePlan, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard,
     rowsOf, moveColumn, compactRows, toggleLabelOnCards, moveItem, isOverdue, addDays, dueStatus,
     emptyFilter, filterCount, matchesFilter, createHistory, dueSummary, todayItems, sortCards, openCount,
-    SORTS, applySorts, isDone,
+    SORTS, applySorts, isDone, defaultNotify, notificationsDue,
     wipState, copyCard, templateFromCard, cardFromTemplate, cloneBoard, exportBoards, parseImport,
   };
 }

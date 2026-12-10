@@ -430,3 +430,25 @@ test('merging gives the same result on both devices when edit times tie', () => 
   const two = s.mergeSync(ipad, pc);
   assert.equal(JSON.stringify(one), JSON.stringify(two));
 });
+
+test('notifications: morning summary, due times and the Today plan nudge', () => {
+  const s = require('./store.js');
+  const b = s.newBoard('Home');
+  const [todo] = b.columns;
+  const a = s.newCard('Call the dentist');
+  a.due = '2026-12-10';
+  a.dueTime = '14:00';
+  const late = s.newCard('Old task');
+  late.due = '2026-12-01';
+  todo.cards.push(a, late);
+  const plan = { date: '2026-12-10', ids: [{ boardId: b.id, cardId: a.id }] };
+  const prefs = s.defaultNotify();
+  const keys = (time) => s.notificationsDue([b], plan, prefs, '2026-12-10', time).map((n) => n.key);
+  assert.deepEqual(keys('07:00'), []);
+  assert.deepEqual(keys('09:00'), ['morning:2026-12-10']);
+  assert.deepEqual(keys('14:05'), ['morning:2026-12-10', `due:${a.id}:2026-12-10T14:00`]);
+  assert.equal(keys('15:30').length, 3);
+  a.done = true;
+  assert.deepEqual(keys('15:30'), ['morning:2026-12-10']);
+  assert.match(s.notificationsDue([b], plan, prefs, '2026-12-10', '09:00')[0].body, /1 card from earlier still open/);
+});
