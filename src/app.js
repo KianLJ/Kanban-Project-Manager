@@ -1394,19 +1394,32 @@ function bindTouch() {
     document.body.append(ghost);
     el.classList.add('dragging');
     if (kind === 'column') document.body.classList.add('dragging-column');
-    drag = { kind, id: el.dataset.id, el, ghost, dx: press.x - r.left, dy: press.y - r.top };
+    drag = { kind, id: el.dataset.id, el, ghost, dx: press.x - r.left, dy: press.y - r.top, last: e };
     moveDrag(e);
+    // Keep scrolling while the finger rests near an edge, not only while it moves.
+    const tick = () => {
+      if (!drag) return;
+      const p = drag.last;
+      const box = $('rows').getBoundingClientRect();
+      const edge = (v, lo, hi) => (v < lo + 70 ? -12 : v > hi - 70 ? 12 : 0);
+      const sx = edge(p.clientX, box.left, box.right);
+      const sy = edge(p.clientY, box.top, box.bottom);
+      if (sx || sy) { $('rows').scrollBy(sx, sy); markTarget(p); }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
   }
 
   function moveDrag(e) {
+    drag.last = { clientX: e.clientX, clientY: e.clientY };
     drag.ghost.style.transform = `translate(${e.clientX - drag.dx}px, ${e.clientY - drag.dy}px)`;
+    markTarget(e);
+  }
+
+  function markTarget(p) {
     clearOver();
-    const target = drag.kind === 'card' ? under(e, '.column')?.querySelector('.cards') : under(e, '.row, .new-row');
+    const target = drag.kind === 'card' ? under(p, '.column')?.querySelector('.cards') : under(p, '.new-row, .row');
     target?.classList.add('drag-over');
-    // Near an edge of the board, scroll it so far-off lists can be reached.
-    const r = $('rows').getBoundingClientRect();
-    const edge = (p, lo, hi) => (p < lo + 50 ? -14 : p > hi - 50 ? 14 : 0);
-    $('rows').scrollBy(edge(e.clientX, r.left, r.right), edge(e.clientY, r.top, r.bottom));
   }
 
   function finish(e, cancelled) {
@@ -1415,19 +1428,18 @@ function bindTouch() {
       const d = drag;
       drag = null;
       d.ghost.remove();
+      // Find the drop target before the drag styling goes, since the new-row target only shows during a drag.
+      const colEl = d.kind === 'card' && under(e, '.column');
+      const zone = d.kind === 'column' && under(e, '.new-row, .row');
+      const row = zone ? [...$('rows').children].indexOf(zone) : -1;
       d.el.classList.remove('dragging');
       document.body.classList.remove('dragging-column');
       clearOver();
       swallowClick = true;
       if (!cancelled) {
-        if (d.kind === 'card') {
-          const colEl = under(e, '.column');
-          const col = colEl && board().columns.find((c) => c.id === colEl.dataset.id);
-          if (col) dropCards(col, visibleCards(col), d.id, [...colEl.querySelectorAll('.cards > .card')], e);
-        } else {
-          const zone = under(e, '.row, .new-row');
-          if (zone) dropColumn(zone, [...$('rows').children].indexOf(zone), d.id, e);
-        }
+        const col = colEl && board().columns.find((c) => c.id === colEl.dataset.id);
+        if (col) dropCards(col, visibleCards(col), d.id, [...colEl.querySelectorAll('.cards > .card')], e);
+        if (zone) dropColumn(zone, row, d.id, e);
       }
     }
     release();

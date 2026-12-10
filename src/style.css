@@ -304,6 +304,9 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   text-align: center;
 }
 .dragging-column .new-row { display: block; }
+/* While a list is dragged, the new-row target stays pinned to the bottom of the screen, so it is always in reach. */
+.dragging-column .new-row { position: sticky; bottom: 8px; z-index: 5; background: var(--bg); box-shadow: var(--shadow-pop); }
+.dragging-column .new-row.drag-over { background: color-mix(in srgb, var(--accent) 18%, var(--bg)); color: var(--text); }
 
 .column {
   width: 284px;
@@ -882,7 +885,8 @@ button.list-empty:hover { border-color: var(--accent); color: var(--text); }
 .overview .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); align-items: start; gap: 12px; }
 .overview .row { display: contents; }
 .overview .column { width: auto; }
-.overview .add-column, .overview .add-column-form, .overview .new-row { display: none; }
+.overview .add-column, .overview .add-column-form { display: none; }
+.overview .new-row { grid-column: 1 / -1; }
 .overview .cards { max-height: 34vh; overflow-y: auto; gap: 4px; }
 .overview .card { padding: 6px 9px; font-size: 13px; }
 .overview .card-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -896,3 +900,4 @@ button.list-empty:hover { border-color: var(--accent); color: var(--text); }
 @media (pointer: coarse) {
   .grip { width: 32px; height: 36px; }
 }
+.touch-ghost.column { max-height: 140px; overflow: hidden; }
