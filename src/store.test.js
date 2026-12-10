@@ -452,3 +452,29 @@ test('notifications: morning summary, due times and the Today plan nudge', () =>
   assert.deepEqual(keys('15:30'), ['morning:2026-12-10']);
   assert.match(s.notificationsDue([b], plan, prefs, '2026-12-10', '09:00')[0].body, /1 card from earlier still open/);
 });
+
+test('notes sync between devices and survive export and import with their card links', () => {
+  const s = require('./store.js');
+  const b = s.newBoard('Biology');
+  const base = { boards: [b], tombs: {} };
+  const ipad = JSON.parse(JSON.stringify(base));
+  const pc = JSON.parse(JSON.stringify(base));
+  const note = s.newNote('Lecture 3: cells', '2026-12-10');
+  note.body = '- read chapter 4';
+  note.sketches.push({ id: 'd1', h: 400, strokes: [{ c: '#000000', w: 3, p: [1, 2, 3, 4] }] });
+  const before = JSON.parse(JSON.stringify(ipad.boards));
+  ipad.boards[0].notes.push(note);
+  s.stampChanges(before, ipad.boards, 100, ipad.tombs);
+  const merged = s.mergeSync(pc, ipad);
+  assert.equal(merged.boards[0].notes[0].body, '- read chapter 4');
+
+  const card = s.newCard('Read chapter 4');
+  card.noteId = note.id;
+  ipad.boards[0].columns[0].cards.push(card);
+  const imported = s.parseImport(JSON.stringify({ boards: ipad.boards }));
+  const ib = imported[0] || imported.boards?.[0];
+  assert.equal(ib.notes.length, 1);
+  assert.notEqual(ib.notes[0].id, note.id);
+  assert.equal(ib.columns[0].cards[0].noteId, ib.notes[0].id);
+  assert.equal(ib.notes[0].sketches[0].strokes[0].p.length, 4);
+});

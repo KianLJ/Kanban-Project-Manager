@@ -55,6 +55,15 @@ changes. Edits to different cards on different devices all survive; if the same 
 the newer edit wins. The token is stored on the device only (never in exports). Build the web app locally with
 `npm run build:web` (output in `web-dist/`).
 
+## Notes
+
+Each board has a **Notes** tab next to Board: one note per lecture or session, dated. Type with light formatting
+(`# heading`, `- bullet`, `- [ ] to-do`, `**bold**`), or add a drawing and write with Apple Pencil. Once the Pencil
+touches a drawing, fingers on it are ignored, so a resting palm leaves no marks.
+
+Put the cursor on a line and press **Line to card** (or Ctrl+Enter) to add it to the board's first list. The card
+remembers its note: the card shows "From the note ...", and the note lists its cards. Today shows the day's notes.
+
 ## Notifications
 
 Click **Notifications** in the sidebar: a morning summary, reminders at a card's due time (set the time next to

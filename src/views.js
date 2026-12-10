@@ -1,5 +1,5 @@
 /* The Today view and the Board settings page. Both render into #rows. Loaded after app.js. */
-/* global isDone, toggleCardDone, state, board, el, icon, impGlyph, formatDue, plural, today, IMPORTANCE, dueStatus, dueSummary,
+/* global isDone, toggleCardDone, openNote, noteCards, state, board, el, icon, impGlyph, formatDue, plural, today, IMPORTANCE, dueStatus, dueSummary,
    todayItems, openCount, findCard, moveCard, commit, render, renderSidebar, toast, undoAction, openCard,
    openCardMenu, menuPoint, openPopover, closePopover, swatchRow, openLabels, confirmDialog, exportToFile,
    deleteBoard, parseImport, switchBoard, $, planItems, PLAN_MAX, nextStep, SIZES, isOverdue, dueQuickPicker,
@@ -46,6 +46,17 @@ function renderToday() {
     allDone ? el('p', { className: 'plan-win', textContent: 'All done. That is a good day’s work.' }) : '',
     planBody,
     openPlan.length ? el('button', { type: 'button', className: 'btn-primary', onclick: startWhatNow }, icon('play'), 'Start focusing') : ''));
+
+  // Notes from today's lectures and sessions, from every board.
+  const notesToday = state.boards.flatMap((nb) => (nb.notes || []).filter((n) => n.date === t).map((note) => ({ nb, note })));
+  if (notesToday.length) {
+    page.append(el('section', { className: 'today-section notes-today', ariaLabel: 'Today’s notes' },
+      el('h2', {}, 'Today’s notes', el('span', { className: 'n', textContent: notesToday.length })),
+      el('ul', { className: 'today-list' }, ...notesToday.map(({ nb, note }) => el('li', { className: 'today-item' },
+        el('button', { type: 'button', className: 'today-open', onclick: () => openNote(nb.id, note.id) },
+          el('span', { className: 'card-title', textContent: note.title || 'Untitled note' }),
+          el('span', { className: 'where', textContent: `${nb.name} · ${plural(noteCards(nb, note.id).length, 'card')}` })))))));
+  }
 
   const hideRest = openPlan.length > 0 && !showRest;
   if (restCount && hideRest) {

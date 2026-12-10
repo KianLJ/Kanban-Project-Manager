@@ -24,6 +24,7 @@ function newBoard(name) {
     createdAt: new Date().toLocaleDateString('en-CA'),
     labels: PALETTE.slice(0, 6).map((c) => newLabel('', c)),
     templates: [],
+    notes: [],
     columns,
   };
 }
@@ -35,7 +36,12 @@ function newColumn(name, row = 0) {
 
 function newCard(title) {
   return { id: uid(), title, desc: '', labels: [], importance: 0, due: '', checklist: [], archived: false,
-    size: '', timeSpent: 0, doneAt: '', done: false, dueTime: '' };
+    size: '', timeSpent: 0, doneAt: '', done: false, dueTime: '', noteId: '' };
+}
+
+// A lecture or session note. body is plain text with light markdown; sketches are Pencil drawings.
+function newNote(title, date) {
+  return { id: uid(), title, date, body: '', sketches: [] };
 }
 
 // Upgrade data saved by older versions. Safe to run on already-current data.
@@ -68,6 +74,8 @@ function migrate(state) {
     }
     board.desc ??= '';
     board.templates ??= [];
+    board.notes ??= [];
+    for (const n of board.notes) n.sketches ??= [];
     for (const col of board.columns) {
       col.color ??= '';
       col.row ??= 0;
@@ -78,6 +86,7 @@ function migrate(state) {
       for (const card of col.cards) {
         card.done ??= false;
         card.dueTime ??= '';
+        card.noteId ??= '';
         card.importance ??= 0;
         card.archived ??= false;
         card.size ??= '';
@@ -465,8 +474,9 @@ function flatten(boards) {
     content: without(item, 'mt', 'pt', ...children),
   });
   boards.forEach((b, bi) => {
-    add('board', b, ['columns', 'labels', 'templates'], null, b.id, bi);
+    add('board', b, ['columns', 'labels', 'templates', 'notes'], null, b.id, bi);
     b.labels.forEach((l, i) => add('label', l, [], b.id, b.id, i));
+    (b.notes || []).forEach((n, i) => add('note', n, [], b.id, b.id, i));
     b.templates.forEach((t, i) => add('template', t, [], b.id, b.id, i));
     b.columns.forEach((c, ci) => {
       add('column', c, ['cards'], b.id, b.id, ci);
@@ -489,6 +499,7 @@ function stampChanges(prevBoards, boards, now, tombs) {
     items.set(b.id, b);
     for (const l of b.labels) items.set(l.id, l);
     for (const t of b.templates) items.set(t.id, t);
+    for (const n of b.notes || []) items.set(n.id, n);
     for (const c of b.columns) { items.set(c.id, c); for (const k of c.cards) items.set(k.id, k); }
   });
   for (const [id, e] of after) {
@@ -534,6 +545,7 @@ function mergeSync(a, b) {
       columns,
       labels: of('label', be.content.id).map((l) => build(l)),
       templates: of('template', be.content.id).map((t) => build(t)),
+      notes: of('note', be.content.id).map((n) => build(n)),
     });
   });
 
@@ -550,6 +562,15 @@ function pruneTombs(tombs, now, days = 90) {
   return tombs;
 }
 
+// Pencil drawings from untrusted JSON: strokes of a color, a width and a flat list of x, y numbers.
+const sketches = (v) => arr(v).filter((d) => d && typeof d.id === 'string').slice(0, 200).map((d) => ({
+  id: uid(), h: Number.isInteger(d.h) ? int(d.h, 100, 4000) : 500,
+  strokes: arr(d.strokes).slice(0, 20000).map((st) => ({
+    c: hexColor(st?.c) || '#1f2328', w: Number.isInteger(st?.w) ? int(st.w, 1, 60) : 3, e: st?.e === true,
+    p: arr(st?.p).filter((x) => Number.isFinite(x)).slice(0, 20000).map(Math.round),
+  })).filter((st) => st.p.length >= 2),
+}));
+
 // Rebuild one imported board from untrusted JSON: keep only known fields with the right types.
 function sanitizeBoard(raw) {
   const labels = arr(raw.labels).filter((l) => l && typeof l.id === 'string')
@@ -558,9 +579,14 @@ function sanitizeBoard(raw) {
   // Exports from v0.1/v0.2 hold colors on cards instead of label ids; migrate() converts those.
   const legacy = !Array.isArray(raw.labels);
   const cardLabels = (v) => arr(v).filter((x) => typeof x === 'string' && (legacy || labelIds.has(x)));
+  // Notes get new ids like everything imported; cards keep pointing at the note they came from.
+  const noteIds = new Map(arr(raw.notes).filter((n) => n && typeof n.id === 'string').map((n) => [n.id, uid()]));
   const board = {
     id: uid(),
     name: str(raw.name, 200) || 'Imported board',
+    notes: arr(raw.notes).filter((n) => n && noteIds.has(n.id)).map((n) => ({
+      id: noteIds.get(n.id), title: str(n.title, 300), date: isoDate(n.date), body: str(n.body, 500000), sketches: sketches(n.sketches),
+    })),
     desc: str(raw.desc),
     createdAt: isoDate(raw.createdAt),
     templates: arr(raw.templates).filter((t) => t && typeof t.title === 'string').map((t) => ({
@@ -583,6 +609,7 @@ function sanitizeBoard(raw) {
         size: size(k.size), timeSpent: int(k.timeSpent, 0, 1e8), doneAt: isoDate(k.doneAt) || (done || k.done === true ? 'before' : ''),
         done: k.done === true,
         dueTime: /^\d{2}:\d{2}$/.test(k.dueTime) && k.due ? k.dueTime : '',
+        noteId: noteIds.get(k.noteId) || '',
       })),
       };
     }),
@@ -616,7 +643,7 @@ if (typeof module !== 'undefined') {
     PALETTE, IMPORTANCE, SIZES, PLAN_MAX, nextStep, pickNext, stampDone, doneToday, planItems, togglePlan, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard,
     rowsOf, moveColumn, compactRows, toggleLabelOnCards, moveItem, isOverdue, addDays, dueStatus,
     emptyFilter, filterCount, matchesFilter, createHistory, dueSummary, todayItems, sortCards, openCount,
-    SORTS, applySorts, isDone, defaultNotify, notificationsDue,
+    SORTS, applySorts, isDone, defaultNotify, notificationsDue, newNote,
     wipState, copyCard, templateFromCard, cardFromTemplate, cloneBoard, exportBoards, parseImport,
   };
 }

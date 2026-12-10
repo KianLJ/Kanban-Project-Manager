@@ -1,0 +1,386 @@
+/* Notes: one note per lecture or session, kept on the board for that module. Typed with light markdown
+   (# heading, - bullet, - [ ] checkbox, **bold**), with Apple Pencil drawings below the text. Any line can
+   become a card that remembers the note it came from. Loaded after views.js. */
+/* global state, board, $, el, icon, toast, render, commit, today, newNote, newCard, findCard, openCard, plural,
+   confirmDialog, undoAction, formatDue, keepFocus, isDone, view: writable */
+
+let openNoteId = null; // the note shown in the Notes tab
+let notePreview = false; // false: writing; true: reading, with checkboxes and card buttons
+let noteQuery = '';
+
+const boardNotes = (b = board()) => [...(b.notes ||= [])].sort((x, y) => (y.date || '').localeCompare(x.date || '') || x.title.localeCompare(y.title));
+const noteCards = (b, noteId) => b.columns.flatMap((c) => c.cards.filter((k) => k.noteId === noteId && !k.archived).map((card) => ({ col: c, card })));
+const currentNote = () => board().notes?.find((n) => n.id === openNoteId) || null;
+
+function findNote(noteId) {
+  for (const b of state.boards) {
+    const note = (b.notes || []).find((n) => n.id === noteId);
+    if (note) return { board: b, note };
+  }
+  return null;
+}
+
+function openNote(boardId, noteId) {
+  state.activeId = boardId;
+  openNoteId = noteId;
+  view = 'notes';
+  render();
+}
+
+function addNote() {
+  const d = new Date();
+  const note = newNote(`Session, ${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`, today());
+  board().notes.push(note);
+  openNoteId = note.id;
+  notePreview = false;
+  noteQuery = '';
+  commit();
+  render();
+  const title = $('note-title');
+  title?.focus();
+  title?.select();
+}
+
+/* ---------- Page ---------- */
+
+function renderNotes() {
+  const b = board();
+  const all = boardNotes(b);
+  if (!currentNote()) openNoteId = all[0]?.id || null;
+  const q = noteQuery.trim().toLowerCase();
+  const shown = q ? all.filter((n) => (n.title + '\n' + n.body).toLowerCase().includes(q)) : all;
+
+  const search = el('input', {
+    type: 'search', placeholder: 'Search notes', ariaLabel: 'Search notes', value: noteQuery,
+    oninput: (e) => { noteQuery = e.target.value; keepFocus(renderNotes); },
+  });
+  search.dataset.key = 'note-search';
+
+  const list = el('nav', { className: 'note-list', ariaLabel: 'Notes' },
+    el('button', { type: 'button', className: 'btn-primary', onclick: addNote }, icon('plus'), 'New note'),
+    all.length > 3 ? search : '',
+    el('ul', {}, ...shown.map((n) => {
+      const cards = noteCards(b, n.id).length;
+      return el('li', {}, el('button', {
+        type: 'button',
+        className: 'note-item' + (n.id === openNoteId ? ' active' : ''),
+        ariaCurrent: n.id === openNoteId ? 'page' : null,
+        onclick: () => { openNoteId = n.id; render(); },
+      },
+      el('span', { className: 'note-item-title', textContent: n.title || 'Untitled note' }),
+      el('span', { className: 'note-item-meta', textContent: [n.date && formatDue(n.date), cards && plural(cards, 'card')].filter(Boolean).join(' · ') })));
+    })),
+    q && !shown.length ? el('p', { className: 'muted small', textContent: 'No notes match.' }) : '');
+
+  const note = currentNote();
+  const main = note ? renderNoteEditor(b, note) : el('div', { className: 'state-msg' },
+    el('p', { textContent: 'Notes for this board live here: one per lecture or session.' }),
+    el('p', { className: 'muted small', textContent: 'Write as you listen. Any line can become a card on the board.' }),
+    el('button', { type: 'button', className: 'btn-primary', onclick: addNote }, icon('plus'), 'Start a note'));
+
+  keepFocus(() => $('rows').replaceChildren(el('div', { className: 'notes-page' }, list, main)));
+}
+
+function renderNoteEditor(b, note) {
+  const title = el('input', {
+    id: 'note-title', className: 'note-title', value: note.title, ariaLabel: 'Note title', placeholder: 'Untitled note',
+    oninput: (e) => {
+      note.title = e.target.value;
+      document.querySelector('.note-item.active .note-item-title').textContent = note.title || 'Untitled note';
+      commit({ coalesce: true });
+    },
+  });
+  title.dataset.key = 'note-title';
+  const date = el('input', { type: 'date', value: note.date, ariaLabel: 'Date of the session', onchange: (e) => { note.date = e.target.value; commit(); render(); } });
+
+  const body = el('textarea', {
+    id: 'note-body', className: 'note-body', value: note.body, spellcheck: true,
+    placeholder: 'Start typing.\n# Heading\n- point\n- [ ] something to do (turn it into a card with the card button)',
+    ariaLabel: 'Note text',
+    oninput: () => { note.body = body.value; grow(body); commit({ coalesce: true }); },
+    onkeydown: (e) => noteKeydown(e, body, note),
+  });
+  body.dataset.key = 'note-body';
+  const grow = (t) => { t.style.height = 'auto'; t.style.height = Math.max(240, t.scrollHeight) + 'px'; };
+  requestAnimationFrame(() => grow(body));
+
+  const tool = (label, ic, onclick, extra = {}) => el('button', { type: 'button', className: 'btn-quiet note-tool', title: label, ariaLabel: label, onclick, ...extra }, icon(ic), el('span', { className: 'tool-name', textContent: label }));
+  const wrap = (fn) => () => { fn(body); note.body = body.value; commit(); body.focus(); };
+  const tools = el('div', { className: 'note-tools', role: 'toolbar', ariaLabel: 'Formatting' },
+    !notePreview && tool('Heading', 'heading', wrap((t) => setLinePrefix(t, '# '))),
+    !notePreview && tool('Bullet', 'bullet', wrap((t) => setLinePrefix(t, '- '))),
+    !notePreview && tool('To-do', 'select', wrap((t) => setLinePrefix(t, '- [ ] '))),
+    !notePreview && tool('Bold', 'bold', wrap((t) => wrapSelection(t, '**'))),
+    !notePreview && tool('Line to card', 'card-add', () => cardFromLine(b, note, body)),
+    tool('Add drawing', 'pen', () => { note.sketches.push({ id: crypto.randomUUID(), h: 500, strokes: [] }); commit(); render(); }),
+    el('span', { className: 'tool-gap' }),
+    tool(notePreview ? 'Write' : 'Read', notePreview ? 'pen' : 'eye', () => { notePreview = !notePreview; render(); }, { ariaPressed: String(notePreview) }));
+
+  const cards = noteCards(b, note.id);
+  return el('article', { className: 'note-editor' },
+    el('div', { className: 'note-head' }, title, date),
+    tools,
+    notePreview ? renderNotePreview(b, note) : body,
+    ...note.sketches.map((s) => renderSketch(note, s)),
+    el('section', { className: 'note-cards' },
+      el('h2', { textContent: cards.length ? `Cards from this note (${cards.length})` : 'Cards from this note' }),
+      cards.length
+        ? el('ul', {}, ...cards.map(({ col, card }) => el('li', { className: isDone(col, card) ? 'is-done' : '' },
+          el('button', { type: 'button', className: 'link-btn', textContent: card.title, onclick: () => openCard(card.id) }),
+          el('span', { className: 'muted small', textContent: ` in ${col.name}` }))))
+        : el('p', { className: 'muted small', textContent: 'Put the cursor on a line and press Line to card, or use the + buttons in Read view.' })),
+    el('div', { className: 'note-foot' },
+      el('button', { type: 'button', className: 'btn-quiet danger-text', onclick: () => deleteNote(b, note) }, 'Delete note')));
+}
+
+async function deleteNote(b, note) {
+  if ((note.body.trim() || note.sketches.length) && !(await confirmDialog({
+    title: `Delete “${note.title || 'Untitled note'}”?`,
+    body: 'Its text and drawings go. Cards made from it stay on the board. Ctrl+Z brings the note back.',
+    confirmText: 'Delete note',
+  }))) return;
+  b.notes = b.notes.filter((n) => n !== note);
+  for (const { card } of noteCards(b, note.id)) card.noteId = '';
+  openNoteId = null;
+  commit();
+  render();
+  toast('Note deleted', { action: undoAction });
+}
+
+/* ---------- Writing helpers ---------- */
+
+const PREFIX = /^(\s*)(#{1,3} |- \[[ x]\] |- )?/;
+
+function lineAt(t) {
+  const start = t.value.lastIndexOf('\n', t.selectionStart - 1) + 1;
+  const endAt = t.value.indexOf('\n', t.selectionStart);
+  return { start, end: endAt === -1 ? t.value.length : endAt };
+}
+
+// Heading, bullet or to-do on the current line; pressing the same one again takes it off.
+function setLinePrefix(t, prefix) {
+  const { start, end } = lineAt(t);
+  const line = t.value.slice(start, end);
+  const [, indent, old = ''] = line.match(PREFIX);
+  const rest = line.slice(indent.length + old.length);
+  const next = indent + (old === prefix ? '' : prefix) + rest;
+  t.setRangeText(next, start, end, 'end');
+}
+
+function wrapSelection(t, mark) {
+  const { selectionStart: a, selectionEnd: z } = t;
+  t.setRangeText(mark + t.value.slice(a, z) + mark, a, z, 'select');
+  if (a === z) t.setSelectionRange(a + mark.length, a + mark.length);
+}
+
+// Enter carries a list on; Enter on an empty item ends it. Tab indents list items.
+function noteKeydown(e, t, note) {
+  if (e.key === 'Enter' && !e.shiftKey && t.selectionStart === t.selectionEnd) {
+    const { start } = lineAt(t);
+    const line = t.value.slice(start, t.selectionStart);
+    const m = line.match(/^(\s*)(- \[[ x]\] |- )/);
+    if (!m) return;
+    e.preventDefault();
+    if (line.trim() === m[2].trim()) t.setRangeText('', start, t.selectionStart, 'end');
+    else t.setRangeText('\n' + m[1] + m[2].replace('[x]', '[ ]'), t.selectionStart, t.selectionStart, 'end');
+  } else if (e.key === 'Tab' && /^\s*- /.test(t.value.slice(lineAt(t).start))) {
+    e.preventDefault();
+    const { start } = lineAt(t);
+    if (e.shiftKey) { if (t.value.startsWith('  ', start)) t.setRangeText('', start, start + 2, 'end'); }
+    else t.setRangeText('  ', start, start, 'end');
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+    e.preventDefault();
+    wrapSelection(t, '**');
+  } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+    e.preventDefault();
+    cardFromLine(board(), note, t);
+    return;
+  } else return;
+  note.body = t.value;
+  commit({ coalesce: true });
+}
+
+const plainLine = (line) => line.replace(PREFIX, '').replace(/\*\*|__|`/g, '').trim();
+
+// The first list that is not a done list gets new cards from notes.
+const inboxList = (b) => b.columns.find((c) => !c.done) || b.columns[0];
+
+function addCardFromNote(b, note, text) {
+  const col = inboxList(b);
+  if (!col || !text) return;
+  const card = newCard(text.slice(0, 500));
+  card.noteId = note.id;
+  col.cards.push(card);
+  commit();
+  render();
+  toast(`Added “${card.title}” to ${col.name}`, { action: undoAction });
+}
+
+function cardFromLine(b, note, t) {
+  const { start, end } = lineAt(t);
+  const text = plainLine(t.value.slice(start, end));
+  if (!text) { toast('Put the cursor on a line with some text first.'); return; }
+  addCardFromNote(b, note, text);
+}
+
+/* ---------- Read view ---------- */
+
+// Bold and italic inside a line, as elements (never as HTML, so a note can hold any text safely).
+function inline(text) {
+  const out = [];
+  const re = /(\*\*|__)(.+?)\1|(\*|_)(.+?)\3/g;
+  let last = 0;
+  for (let m; (m = re.exec(text));) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push(m[2] != null ? el('strong', { textContent: m[2] }) : el('em', { textContent: m[4] }));
+    last = re.lastIndex;
+  }
+  out.push(text.slice(last));
+  return out;
+}
+
+function renderNotePreview(b, note) {
+  const lines = note.body.split('\n');
+  const linked = new Set(noteCards(b, note.id).map(({ card }) => card.title.trim().toLowerCase()));
+  const root = el('div', { className: 'note-preview' });
+  let list = null;
+  if (!note.body.trim()) root.append(el('p', { className: 'muted', textContent: 'Nothing written yet. Switch to Write to start.' }));
+  lines.forEach((line, i) => {
+    const h = line.match(/^(#{1,3}) (.*)/);
+    const item = line.match(/^(\s*)- (\[[ x]\] )?(.*)/);
+    if (!item) list = null;
+    if (h) { root.append(el('h' + (h[1].length + 1), {}, ...inline(h[2]))); return; }
+    if (!item) { root.append(line.trim() ? el('p', {}, ...inline(line)) : el('div', { className: 'gap' })); return; }
+    if (!list) { list = el('ul', {}); root.append(list); }
+    const [, indent, box, text] = item;
+    const plain = plainLine(line);
+    const has = linked.has(plain.toLowerCase());
+    const li = el('li', { className: box ? 'todo' : '' });
+    li.style.marginLeft = indent.length * 9 + 'px';
+    if (box) {
+      li.append(el('input', {
+        type: 'checkbox', checked: box.includes('x'), ariaLabel: plain,
+        onchange: (e) => { lines[i] = line.replace(/\[[ x]\]/, e.target.checked ? '[x]' : '[ ]'); note.body = lines.join('\n'); commit(); render(); },
+      }));
+    }
+    li.append(el('span', {}, ...inline(text)),
+      plain && el('button', {
+        type: 'button', className: 'note-card-btn' + (has ? ' made' : ''), disabled: has,
+        title: has ? 'Already a card' : 'Make this a card', ariaLabel: has ? `${plain} is already a card` : `Make “${plain}” a card`,
+        onclick: () => addCardFromNote(b, note, plain),
+      }, icon(has ? 'check' : 'card-add')));
+    list.append(li);
+  });
+  return root;
+}
+
+/* ---------- Drawings (Apple Pencil, finger or mouse) ---------- */
+
+const INKS = ['#1f2328', '#2563eb', '#dc2626', '#15803d'];
+const SKETCH_W = 1000; // strokes are stored in a 1000-wide space, so drawings scale with the screen
+let pen = { c: INKS[0], w: 3, erase: false };
+let sawPencil = false; // once a Pencil is used, fingers on the canvas are a resting palm and are ignored
+
+function renderSketch(note, s) {
+  const canvas = el('canvas', { className: 'sketch-canvas', ariaLabel: 'Drawing. Use Apple Pencil, a finger or a mouse.' });
+  const ctx = canvas.getContext('2d');
+  let current = null;
+
+  const scale = () => canvas.clientWidth / SKETCH_W;
+  const size = () => {
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(canvas.clientWidth * dpr);
+    canvas.height = Math.round(s.h * scale() * dpr);
+    canvas.style.height = s.h * scale() + 'px';
+    redraw();
+  };
+  const strokeOn = (st) => {
+    const k = canvas.width / SKETCH_W;
+    const p = st.p;
+    ctx.strokeStyle = st.c;
+    ctx.lineWidth = st.w * k;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(p[0] * k, p[1] * k);
+    if (p.length === 2) ctx.lineTo(p[0] * k + 0.1, p[1] * k);
+    // Curves through the midpoints between samples: smooth handwriting without extra points.
+    for (let i = 2; i < p.length - 2; i += 2) {
+      ctx.quadraticCurveTo(p[i] * k, p[i + 1] * k, ((p[i] + p[i + 2]) / 2) * k, ((p[i + 1] + p[i + 3]) / 2) * k);
+    }
+    if (p.length > 2) ctx.lineTo(p.at(-2) * k, p.at(-1) * k);
+    ctx.stroke();
+  };
+  function redraw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (const st of s.strokes) strokeOn(st);
+    if (current?.p) strokeOn(current);
+  }
+  const point = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return [Math.round((e.clientX - r.left) / scale()), Math.round((e.clientY - r.top) / scale())];
+  };
+  // Eraser: takes away whole strokes that pass near the point.
+  const eraseAt = ([x, y]) => {
+    const before = s.strokes.length;
+    s.strokes = s.strokes.filter((st) => {
+      for (let i = 0; i < st.p.length; i += 2) if (Math.hypot(st.p[i] - x, st.p[i + 1] - y) < 14 + st.w) return false;
+      return true;
+    });
+    if (s.strokes.length !== before) redraw();
+  };
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'pen') sawPencil = true;
+    if (e.pointerType === 'touch' && sawPencil) return;
+    e.preventDefault();
+    try { canvas.setPointerCapture(e.pointerId); } catch { /* the pointer already ended */ }
+    document.body.dataset.drawing = '1'; // sync waits, so the canvas is not rebuilt mid-stroke
+    if (pen.erase) { current = { erase: true }; eraseAt(point(e)); return; }
+    current = { c: pen.c, w: pen.w, p: point(e) };
+    redraw();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!current || (e.pointerType === 'touch' && sawPencil)) return;
+    const all = e.getCoalescedEvents?.(); // extra Pencil samples between frames, when the browser gives them
+    for (const ev of all?.length ? all : [e]) {
+      if (current.erase) eraseAt(point(ev)); else current.p.push(...point(ev));
+    }
+    if (!current.erase) redraw();
+  });
+  const end = () => {
+    if (!current) return;
+    if (!current.erase && current.p.length >= 2) s.strokes.push(current);
+    current = null;
+    delete document.body.dataset.drawing;
+    redraw();
+    commit();
+  };
+  canvas.addEventListener('pointerup', end);
+  canvas.addEventListener('pointercancel', end);
+
+  const swatches = INKS.map((c) => {
+    const b = el('button', { type: 'button', className: 'ink' + (pen.c === c && !pen.erase ? ' on' : ''), ariaLabel: `Ink ${INKS.indexOf(c) + 1}`, ariaPressed: String(pen.c === c && !pen.erase) });
+    b.style.setProperty('--ink', c);
+    b.onclick = () => { pen = { ...pen, c, erase: false }; render(); };
+    return b;
+  });
+  const tb = (label, ic, onclick, on = false) => el('button', { type: 'button', className: 'btn-quiet note-tool' + (on ? ' on' : ''), title: label, ariaLabel: label, ariaPressed: on ? 'true' : null, onclick }, icon(ic), el('span', { className: 'tool-name', textContent: label }));
+  const wrap = el('figure', { className: 'sketch' },
+    el('div', { className: 'sketch-tools', role: 'toolbar', ariaLabel: 'Drawing tools' },
+      ...swatches,
+      tb(pen.w > 3 ? 'Thick' : 'Thin', 'pen', () => { pen = { ...pen, w: pen.w > 3 ? 3 : 7, erase: false }; render(); }),
+      tb('Eraser', 'eraser', () => { pen = { ...pen, erase: !pen.erase }; render(); }, pen.erase),
+      tb('Undo stroke', 'undo', () => { s.strokes.pop(); commit(); redraw(); }),
+      tb('Taller', 'plus', () => { s.h = Math.min(4000, s.h + 300); commit(); size(); }),
+      el('span', { className: 'tool-gap' }),
+      tb('Delete drawing', 'trash', async () => {
+        if (s.strokes.length && !(await confirmDialog({ title: 'Delete this drawing?', body: 'Ctrl+Z brings it back.', confirmText: 'Delete drawing' }))) return;
+        note.sketches = note.sketches.filter((x) => x !== s);
+        commit();
+        render();
+      })),
+    canvas);
+  requestAnimationFrame(size);
+  new ResizeObserver(() => { if (canvas.isConnected && canvas.width !== Math.round(canvas.clientWidth * (window.devicePixelRatio || 1))) size(); }).observe(canvas);
+  return wrap;
+}

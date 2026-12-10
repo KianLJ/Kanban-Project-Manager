@@ -1,6 +1,6 @@
 {
   "name": "kanban-project-manager",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Desktop kanban board for Windows",
   "main": "main.js",
   "repository": "github:KianLJ/Kanban-Project-Manager",

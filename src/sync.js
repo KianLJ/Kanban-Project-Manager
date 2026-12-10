@@ -123,7 +123,7 @@ function parseRemote(text) {
 }
 
 // Someone is typing or a card is open: applying now would yank text out from under them. Next round applies it.
-const busyEditing = () => Boolean(document.querySelector('dialog[open]:not(#sync-dialog)'))
+const busyEditing = () => Boolean(document.querySelector('dialog[open]:not(#sync-dialog)')) || Boolean(document.body.dataset.drawing)
   || document.activeElement?.matches?.('input:not(#search), textarea');
 
 function applyMerged(m) {

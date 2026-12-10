@@ -8,7 +8,7 @@
 /* ---------- State ---------- */
 
 let state;
-let view = 'board'; // 'board' | 'today' | 'settings'
+let view = 'board'; // 'board' | 'notes' | 'today' | 'settings'
 let filter = emptyFilter();
 const selected = new Set(); // card ids picked with Ctrl+click, Shift+click, Space or the round select button
 let selectAnchor = null; // last card clicked, for Shift+click ranges
@@ -229,8 +229,11 @@ function render() {
   if (document.activeElement !== $('board-name')) $('board-name').value = board().name;
   $('view-title').textContent = view === 'today' ? 'Today' : 'Board settings';
   renderFilterState();
+  $('tab-board').setAttribute('aria-selected', String(view === 'board'));
+  $('tab-notes').setAttribute('aria-selected', String(view === 'notes'));
   if (view === 'today') renderToday();
   else if (view === 'settings') renderSettings();
+  else if (view === 'notes') renderNotes();
   else renderRows();
   renderBulkBar();
 
@@ -287,7 +290,7 @@ function renderSidebar() {
   }, icon(ic), name)));
 }
 
-function switchBoard(id, nextView = 'board') {
+function switchBoard(id, nextView = view === 'notes' ? 'notes' : 'board') {
   closePopover();
   view = nextView;
   state.activeId = id;
@@ -1048,6 +1051,14 @@ function fillCardDialog() {
   $('card-due-time').hidden = !card.due;
   $('clear-due').hidden = !card.due;
   $('card-where').textContent = `In ${col.name}, on ${cardBoard().name}`;
+  const from = card.noteId && findNote(card.noteId);
+  $('card-from-note').hidden = !from;
+  if (from) {
+    $('card-from-note').replaceChildren('From the note ', el('button', {
+      type: 'button', className: 'link-btn', textContent: from.note.title || 'Untitled note',
+      onclick: () => { $('card-dialog').close(); openNote(from.board.id, from.note.id); },
+    }), from.note.date ? `, ${formatDue(from.note.date)}` : '');
+  }
   $('card-list').replaceChildren(...cardBoard().columns.map((c) => el('option', { value: c.id, textContent: c.name, selected: c === col })));
   renderImportancePicker(card);
   renderCardLabels(card);
@@ -1304,6 +1315,8 @@ function bindBoards() {
   $('board-menu-btn').onclick = () => openBoardMenu($('board-menu-btn'), board().id);
   $('today-btn').onclick = () => { closePopover(); view = 'today'; render(); };
   $('back-btn').onclick = () => { closePopover(); view = 'board'; render(); };
+  $('tab-board').onclick = () => { closePopover(); view = 'board'; render(); };
+  $('tab-notes').onclick = () => { closePopover(); view = 'notes'; render(); };
 
   $('archive-btn').onclick = () => { renderArchiveList(); $('archive-dialog').showModal(); };
   $('overview-btn').onclick = toggleOverview;
