@@ -1,7 +1,7 @@
 /* Notes: one note per lecture or session, kept on the board for that module. Typed with light markdown
    (# heading, - bullet, - [ ] checkbox, **bold**), with Apple Pencil drawings below the text. Any line can
    become a card that remembers the note it came from. Loaded after views.js. */
-/* global DOC_ACCEPT, readOfficeFile, renderDocReader, docText, cleanDocStore */
+/* global DOC_ACCEPT, readOfficeFile, renderDocReader, docText, cleanDocStore, citeInNote, renderNoteSources */
 /* global state, board, $, el, icon, toast, render, commit, today, newNote, newCard, newColumn, findCard, openCard, plural,
    confirmDialog, undoAction, formatDue, keepFocus, isDone, view: writable */
 
@@ -216,6 +216,7 @@ function renderNoteEditor(b, note) {
     !notePreview && tool('To-do', 'select', wrap((t) => setLinePrefix(t, '- [ ] '))),
     !notePreview && tool('Bold', 'bold', wrap((t) => wrapSelection(t, '**'))),
     !notePreview && tool('Line to card', 'card-add', () => cardFromLine(b, note, body)),
+    !notePreview && tool('Cite', 'quote', (e) => citeInNote(b, note, body, e.currentTarget), { title: 'Cite a source from Research' }),
     tool('Add drawing', 'pen', () => { note.sketches.push({ id: crypto.randomUUID(), h: 500, strokes: [] }); commit(); render(); }),
     tool('Attach slides', 'attach', () => pickFiles(note), { title: 'Attach PowerPoint or Word files' }),
     el('span', { className: 'tool-gap' }),
@@ -241,6 +242,7 @@ function renderNoteEditor(b, note) {
           el('button', { type: 'button', className: 'link-btn', textContent: card.title, onclick: () => openCard(card.id) }),
           el('span', { className: 'muted small', textContent: ` in ${col.name}` }))))
         : el('p', { className: 'muted small', textContent: 'Put the cursor on a line and press Line to card, or use the + buttons in Read view.' })),
+    renderNoteSources(b, note),
     el('div', { className: 'note-foot' },
       el('button', { type: 'button', className: 'btn-quiet danger-text', onclick: () => deleteNote(b, note) }, 'Delete note')));
   // Drop files from the desktop onto a note to attach them

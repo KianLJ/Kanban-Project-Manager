@@ -24,6 +24,7 @@ function newBoard(name) {
     createdAt: new Date().toLocaleDateString('en-CA'),
     labels: PALETTE.slice(0, 6).map((c) => newLabel('', c)),
     templates: [],
+    sources: [],
     notes: [],
     columns,
   };
@@ -36,12 +37,100 @@ function newColumn(name, row = 0) {
 
 function newCard(title) {
   return { id: uid(), title, desc: '', labels: [], importance: 0, due: '', checklist: [], archived: false,
-    size: '', timeSpent: 0, doneAt: '', done: false, dueTime: '', noteId: '' };
+    size: '', timeSpent: 0, doneAt: '', done: false, dueTime: '', noteId: '', sources: [] };
 }
 
 // A lecture or session note. body is plain text with light markdown; sketches are Pencil drawings.
 function newNote(title, date) {
-  return { id: uid(), title, date, topic: '', body: '', sketches: [], files: [] };
+  return { id: uid(), title, date, topic: '', body: '', sketches: [], files: [], sources: [] };
+}
+
+/* ---------- Research: sources and Harvard references ---------- */
+
+const SOURCE_TYPES = { article: 'Journal article', book: 'Book', chapter: 'Book chapter', web: 'Web page', report: 'Report', other: 'Other' };
+const SOURCE_STATUS = { toread: 'To read', reading: 'Reading', read: 'Read' };
+
+function newSource(type = 'article') {
+  return { id: uid(), type, authors: [], year: '', title: '', container: '', publisher: '', place: '', volume: '', issue: '',
+    pages: '', edition: '', doi: '', isbn: '', url: '', accessed: '', status: 'toread', tags: [], quotes: [], notes: '', added: '' };
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const longDate = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${d} ${MONTHS[m - 1]} ${y}`; };
+const family = (a) => (a.includes(',') ? a.split(',')[0].trim() : a.trim());
+// "Smith, John Adam" -> "Smith, J.A."; a name with no comma is an organisation and stays whole
+function refName(a) {
+  if (!a.includes(',')) return a.trim();
+  const [fam, given] = [a.slice(0, a.indexOf(',')).trim(), a.slice(a.indexOf(',') + 1).trim()];
+  const initials = given.split(/[\s.]+/).filter(Boolean).map((g) => g.split('-').map((p) => p[0].toUpperCase() + '.').join('-')).join('');
+  return initials ? `${fam}, ${initials}` : fam;
+}
+const andList = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+const cleanAuthors = (s) => s.authors.map((a) => a.trim()).filter(Boolean);
+const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+const pagesText = (p) => { const t = p.trim().replace(/\s*[-–]\s*/g, '–'); return t ? `${/[–,]/.test(t) ? 'pp.' : 'p.'} ${t}` : ''; };
+const doiUrl = (doi) => `https://doi.org/${doi.trim().replace(/^https?:\/\/(dx\.)?doi\.org\//i, '')}`;
+
+// Same first authors and year get 2023a, 2023b, by title (Harvard). Returns id -> year label.
+function yearLabels(sources) {
+  const groups = new Map();
+  for (const s of sources) {
+    const key = JSON.stringify([cleanAuthors(s).map(family).map((f) => f.toLowerCase()), s.year.trim()]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(s);
+  }
+  const out = new Map();
+  for (const list of groups.values()) {
+    list.sort((a, b) => a.title.localeCompare(b.title));
+    list.forEach((s, i) => out.set(s.id, (s.year.trim() || 'no date') + (list.length > 1 ? (s.year.trim() ? '' : ' ') + 'abcdefghijklmnopqrstuvwxyz'[i % 26] : '')));
+  }
+  return out;
+}
+
+// In-text citation: (Smith, 2023), (Smith and Jones, 2023, p. 4), (Smith et al., 2023)
+function harvardCite(s, year = s.year.trim() || 'no date', page = '') {
+  const fams = cleanAuthors(s).map(family);
+  const who = !fams.length ? s.title.trim() || 'Untitled' : fams.length > 3 ? `${fams[0]} et al.` : andList(fams);
+  return `(${who}, ${year}${page.trim() ? ', ' + pagesText(page) : ''})`;
+}
+
+// Full reference as [text, italic] parts, Cite Them Right style
+function harvardRef(s, year = s.year.trim() || 'no date') {
+  const parts = [];
+  const add = (text, italic = false) => text && parts.push([text, italic]);
+  const names = cleanAuthors(s).map(refName);
+  const title = s.title.trim() || 'Untitled';
+  const quoted = ['article', 'chapter'].includes(s.type); // the work sits inside a journal or book
+  const titleOf = () => (quoted ? add(`'${title}'`) : add(title, true));
+  if (names.length) { add(`${names.length > 4 ? names[0] + ' et al.' : andList(names)} (${year}) `); titleOf(); }
+  else { titleOf(); add(` (${year})`); }
+  const container = s.container.trim(), pages = pagesText(s.pages);
+  const edn = parseInt(s.edition, 10) > 1 ? `${ordinal(parseInt(s.edition, 10))} edn. ` : s.edition.trim() && !/^1(st)?$/i.test(s.edition.trim()) ? `${s.edition.trim()}. ` : '';
+  const pub = [s.place.trim(), s.publisher.trim()].filter(Boolean).join(': ');
+  if (s.type === 'article') {
+    add(container ? ', ' : '.'); add(container, true);
+    const vol = s.volume.trim() + (s.issue.trim() ? `(${s.issue.trim()})` : '');
+    add([vol, pages].filter(Boolean).map((x) => ', ' + x).join('') + (container || vol || pages ? '.' : ''));
+  } else if (s.type === 'chapter') {
+    if (container) { add(', in '); add(container, true); }
+    add('. ' + edn + (pub ? pub : '') + (pub && pages ? ', ' : '') + pages + (pub || pages ? '.' : ''));
+  } else if (s.type === 'web') {
+    add('.' + (container ? ' ' + container + '.' : ''));
+  } else {
+    add('. ' + edn + (pub ? pub + '.' : ''));
+  }
+  const at = s.doi.trim() ? doiUrl(s.doi) : s.url.trim();
+  if (at) add(` Available at: ${at}` + (!s.doi.trim() && s.accessed ? ` (Accessed: ${longDate(s.accessed)}).` : '.'));
+  return parts.map(([t, i]) => [t.replace(/\s+\./g, '.').replace(/\.\./g, '.').replace(/\s{2,}/g, ' '), i]).filter(([t]) => t);
+}
+
+const refPlain = (parts) => parts.map(([t]) => t).join('').trim();
+// Reference list: A to Z by first author (or title), then year
+function referenceList(sources) {
+  const years = yearLabels(sources);
+  const sortKey = (s) => (cleanAuthors(s)[0] ? family(cleanAuthors(s)[0]) : s.title).toLowerCase();
+  return [...sources].sort((a, b) => sortKey(a).localeCompare(sortKey(b)) || years.get(a.id).localeCompare(years.get(b.id)))
+    .map((s) => ({ id: s.id, parts: harvardRef(s, years.get(s.id)) }));
 }
 
 // Upgrade data saved by older versions. Safe to run on already-current data.
@@ -75,7 +164,8 @@ function migrate(state) {
     board.desc ??= '';
     board.templates ??= [];
     board.notes ??= [];
-    for (const n of board.notes) { n.sketches ??= []; n.files ??= []; n.topic ??= ''; }
+    board.sources ??= [];
+    for (const n of board.notes) { n.sketches ??= []; n.files ??= []; n.topic ??= ''; n.sources ??= []; }
     for (const col of board.columns) {
       col.color ??= '';
       col.row ??= 0;
@@ -87,6 +177,7 @@ function migrate(state) {
         card.done ??= false;
         card.dueTime ??= '';
         card.noteId ??= '';
+        card.sources ??= [];
         card.importance ??= 0;
         card.archived ??= false;
         card.size ??= '';
@@ -302,7 +393,7 @@ function wipState(col) {
 }
 
 function copyCard(card) {
-  return { ...card, id: uid(), labels: [...card.labels], checklist: card.checklist.map((i) => ({ ...i })), archived: false,
+  return { ...card, id: uid(), labels: [...card.labels], sources: [...(card.sources || [])], checklist: card.checklist.map((i) => ({ ...i })), archived: false,
     timeSpent: 0, doneAt: '' };
 }
 
@@ -337,6 +428,12 @@ function cloneBoard(board, name = board.name) {
     for (const c of col.cards) { c.id = uid(); c.labels = remap(c.labels); }
   }
   for (const t of b.templates) { t.id = uid(); t.labels = remap(t.labels); }
+  // Notes and sources need their own ids too: sync tells items apart by id
+  const ids = {};
+  for (const x of [...(b.notes || []), ...(b.sources || [])]) { ids[x.id] = uid(); x.id = ids[x.id]; }
+  const remapIds = (list) => (list || []).map((id) => ids[id]).filter(Boolean);
+  for (const n of b.notes || []) n.sources = remapIds(n.sources);
+  for (const col of b.columns) for (const c of col.cards) { c.noteId = ids[c.noteId] || ''; c.sources = remapIds(c.sources); }
   return b;
 }
 
@@ -474,7 +571,8 @@ function flatten(boards) {
     content: without(item, 'mt', 'pt', ...children),
   });
   boards.forEach((b, bi) => {
-    add('board', b, ['columns', 'labels', 'templates', 'notes'], null, b.id, bi);
+    add('board', b, ['columns', 'labels', 'templates', 'notes', 'sources'], null, b.id, bi);
+    (b.sources || []).forEach((r, i) => add('source', r, [], b.id, b.id, i));
     b.labels.forEach((l, i) => add('label', l, [], b.id, b.id, i));
     (b.notes || []).forEach((n, i) => add('note', n, [], b.id, b.id, i));
     b.templates.forEach((t, i) => add('template', t, [], b.id, b.id, i));
@@ -500,6 +598,7 @@ function stampChanges(prevBoards, boards, now, tombs) {
     for (const l of b.labels) items.set(l.id, l);
     for (const t of b.templates) items.set(t.id, t);
     for (const n of b.notes || []) items.set(n.id, n);
+    for (const r of b.sources || []) items.set(r.id, r);
     for (const c of b.columns) { items.set(c.id, c); for (const k of c.cards) items.set(k.id, k); }
   });
   for (const [id, e] of after) {
@@ -546,6 +645,7 @@ function mergeSync(a, b) {
       labels: of('label', be.content.id).map((l) => build(l)),
       templates: of('template', be.content.id).map((t) => build(t)),
       notes: of('note', be.content.id).map((n) => build(n)),
+      sources: of('source', be.content.id).map((r) => build(r)),
     });
   });
 
@@ -598,12 +698,25 @@ function sanitizeBoard(raw) {
   const cardLabels = (v) => arr(v).filter((x) => typeof x === 'string' && (legacy || labelIds.has(x)));
   // Notes get new ids like everything imported; cards keep pointing at the note they came from.
   const noteIds = new Map(arr(raw.notes).filter((n) => n && typeof n.id === 'string').map((n) => [n.id, uid()]));
+  const sourceIds = new Map(arr(raw.sources).filter((r) => r && typeof r.id === 'string').map((r) => [r.id, uid()]));
+  const srcRefs = (v) => [...new Set(arr(v).map((id) => sourceIds.get(id)).filter(Boolean))];
   const board = {
     id: uid(),
     name: str(raw.name, 200) || 'Imported board',
     notes: arr(raw.notes).filter((n) => n && noteIds.has(n.id)).map((n) => ({
       id: noteIds.get(n.id), title: str(n.title, 300), date: isoDate(n.date), topic: str(n.topic, 100), body: str(n.body, 500000), sketches: sketches(n.sketches),
-      files: docFiles(n.files),
+      files: docFiles(n.files), sources: srcRefs(n.sources),
+    })),
+    sources: arr(raw.sources).filter((r) => r && sourceIds.has(r.id)).map((r) => ({
+      id: sourceIds.get(r.id), type: Object.hasOwn(SOURCE_TYPES, r.type) ? r.type : 'other',
+      authors: arr(r.authors).filter((a) => typeof a === 'string').slice(0, 100).map((a) => str(a, 200)),
+      ...Object.fromEntries(['year', 'title', 'container', 'publisher', 'place', 'volume', 'issue', 'pages', 'edition', 'doi', 'isbn', 'url']
+        .map((k) => [k, str(r[k], k === 'title' || k === 'url' ? 2000 : 300)])),
+      accessed: isoDate(r.accessed), added: isoDate(r.added),
+      status: Object.hasOwn(SOURCE_STATUS, r.status) ? r.status : 'toread',
+      tags: arr(r.tags).filter((t) => typeof t === 'string').slice(0, 50).map((t) => str(t, 60)),
+      quotes: arr(r.quotes).filter((q) => q && typeof q.text === 'string').slice(0, 1000).map((q) => ({ id: uid(), text: str(q.text, 20000), page: str(q.page, 50) })),
+      notes: str(r.notes, 200000),
     })),
     desc: str(raw.desc),
     createdAt: isoDate(raw.createdAt),
@@ -628,6 +741,7 @@ function sanitizeBoard(raw) {
         done: k.done === true,
         dueTime: /^\d{2}:\d{2}$/.test(k.dueTime) && k.due ? k.dueTime : '',
         noteId: noteIds.get(k.noteId) || '',
+        sources: srcRefs(k.sources),
       })),
       };
     }),
@@ -662,6 +776,7 @@ if (typeof module !== 'undefined') {
     rowsOf, moveColumn, compactRows, toggleLabelOnCards, moveItem, isOverdue, addDays, dueStatus,
     emptyFilter, filterCount, matchesFilter, createHistory, dueSummary, todayItems, sortCards, openCount,
     SORTS, applySorts, isDone, defaultNotify, notificationsDue, newNote,
+    SOURCE_TYPES, SOURCE_STATUS, newSource, harvardCite, harvardRef, referenceList, refPlain, yearLabels,
     wipState, copyCard, templateFromCard, cardFromTemplate, cloneBoard, exportBoards, parseImport,
   };
 }

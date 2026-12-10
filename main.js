@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, nativeTheme, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, dialog, shell, net } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
@@ -56,6 +56,15 @@ ipcMain.handle('import-file', async (e) => {
   if (canceled || !filePaths.length) return null;
   if (fs.statSync(filePaths[0]).size > 50 * 1024 * 1024) throw new Error('That file is over 50 MB, too large to be a Kanban export.');
   return fs.readFileSync(filePaths[0], 'utf8');
+});
+
+// Research look-up: read a web page the user pasted, for its title, author and date. Web pages only, 3 MB at most.
+ipcMain.handle('fetch-page', async (_e, url) => {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error('Only web links can be read.');
+  const res = await net.fetch(url, { signal: AbortSignal.timeout(10000), headers: { Accept: 'text/html' } });
+  if (!res.ok) throw new Error(`The page answered ${res.status}.`);
+  if (!/html/i.test(res.headers.get('content-type') || '')) throw new Error('That link is not a web page.');
+  return (await res.text()).slice(0, 3 * 1024 * 1024);
 });
 
 ipcMain.handle('focus', (e) => {
@@ -122,9 +131,9 @@ app.whenReady().then(() => {
     webPreferences: { preload: path.join(__dirname, 'preload.js') },
   });
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
-  // Links (the GitHub token page) open in the user's browser, never inside the app.
+  // Links (the GitHub token page, a source's web page) open in the user's browser, never inside the app.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://github.com/')) shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
   nativeTheme.on('updated', () => win.setTitleBarOverlay(overlay()));

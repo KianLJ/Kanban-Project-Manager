@@ -494,3 +494,57 @@ test('attached lecture files keep their readable text through import, and bad da
   assert.deepEqual(f[0].doc.slides[0].blocks, [{ k: 'li', l: 1, r: [['Lipid', 1]] }, { k: 'img', src: 'ppt/media/image1.png' }]);
   assert.equal(f[0].id, 'f1'); // the id finds the original file and pictures on the device that added them
 });
+
+test('Harvard references and citations for each kind of source', () => {
+  const s = require('./store.js');
+  const src = (type, f) => ({ ...s.newSource(type), ...f });
+  const art = src('article', { authors: ['Kucsko, G.', 'Maurer, Peter Christian'], year: '2013', title: 'Thermometry', container: 'Nature', volume: '500', issue: '7460', pages: '54-58', doi: '10.1038/nature12373' });
+  const book = src('book', { authors: ['Dostoyevsky, Fyodor'], year: '2003', title: 'Crime and punishment', publisher: 'Penguin', place: 'London', edition: '2' });
+  const web = src('web', { authors: ['Epic Games'], year: '2024', title: 'Blueprints', url: 'https://dev.epicgames.com/x', accessed: '2026-12-10' });
+  const many = src('chapter', { authors: ['Smith, Jo', 'Jones, A', 'Lee, B', 'Wu, C', 'Ng, D'], year: '2020', title: 'A chapter', container: 'Big Book', publisher: 'OUP', place: 'Oxford', pages: '1-20' });
+  assert.equal(s.refPlain(s.harvardRef(art)), "Kucsko, G. and Maurer, P.C. (2013) 'Thermometry', Nature, 500(7460), pp. 54–58. Available at: https://doi.org/10.1038/nature12373.");
+  assert.deepEqual(s.harvardRef(art)[3], ['Nature', true]); // journal name in italics
+  assert.equal(s.refPlain(s.harvardRef(book)), 'Dostoyevsky, F. (2003) Crime and punishment. 2nd edn. London: Penguin.');
+  assert.equal(s.refPlain(s.harvardRef(web)), 'Epic Games (2024) Blueprints. Available at: https://dev.epicgames.com/x (Accessed: 10 December 2026).');
+  assert.equal(s.refPlain(s.harvardRef(many)), "Smith, J. et al. (2020) 'A chapter', in Big Book. Oxford: OUP, pp. 1–20.");
+  assert.equal(s.harvardCite(art), '(Kucsko and Maurer, 2013)');
+  assert.equal(s.harvardCite(many, undefined, '4'), '(Smith et al., 2020, p. 4)');
+  assert.equal(s.harvardCite(src('web', { title: 'Untitled page' })), '(Untitled page, no date)');
+  // same author and year: 2003a and 2003b, by title; the list runs A to Z
+  const book2 = { ...book, id: 'b2', title: 'Brothers Karamazov' };
+  const years = s.yearLabels([book, book2]);
+  assert.deepEqual([years.get(book2.id), years.get(book.id)], ['2003a', '2003b']);
+  assert.deepEqual(s.referenceList([web, art, book]).map((r) => r.id), [book.id, web.id, art.id]);
+});
+
+test('sources sync, survive import with their note and card links, and copies get new ids', () => {
+  const s = require('./store.js');
+  const b = s.newBoard('Essay');
+  const src = { ...s.newSource('book'), title: 'Book', authors: ['A, B'], quotes: [{ id: 'q', text: 'Quote', page: '4' }], tags: ['essay'] };
+  b.sources.push(src);
+  const note = s.newNote('Lecture', '2026-12-10');
+  note.sources.push(src.id);
+  b.notes.push(note);
+  b.columns[0].cards.push({ ...newCard('Write essay'), sources: [src.id, 'missing'] });
+  // another device edits the source while this one adds a quote: both keep the newest copy
+  const a = { boards: [b], tombs: {} };
+  const other = JSON.parse(JSON.stringify(a));
+  stampChanges([], a.boards, 1, a.tombs);
+  stampChanges([], other.boards, 1, other.tombs);
+  const before = JSON.parse(JSON.stringify(other.boards));
+  other.boards[0].sources[0].status = 'read';
+  stampChanges(before, other.boards, 2, other.tombs);
+  assert.equal(mergeSync(a, other).boards[0].sources[0].status, 'read');
+
+  const [ib] = parseImport(JSON.stringify({ boards: [b] }));
+  assert.equal(ib.sources.length, 1);
+  assert.notEqual(ib.sources[0].id, src.id);
+  assert.deepEqual(ib.notes[0].sources, [ib.sources[0].id]);
+  assert.deepEqual(ib.columns[0].cards[0].sources, [ib.sources[0].id]); // the link to a missing source is dropped
+  assert.equal(ib.sources[0].quotes[0].page, '4');
+
+  const copy = cloneBoard(ib, 'Copy');
+  assert.notEqual(copy.sources[0].id, ib.sources[0].id);
+  assert.deepEqual(copy.notes[0].sources, [copy.sources[0].id]);
+  assert.equal(copy.columns[0].cards[0].noteId, '');
+});

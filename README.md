@@ -79,6 +79,23 @@ The readable text syncs to your other devices. The original file and its picture
 (the sync gist is too small for them); use the download button there to open the original. Older `.ppt` and `.doc`
 files need saving as `.pptx` or `.docx` first.
 
+## Research and references
+
+Each board has a **Research** tab for the articles, books and web pages you use. Paste a DOI, an ISBN or a web
+link and press **Look up** to fill in the authors, title, year and publisher (from Crossref or Open Library; only
+what you paste is sent), or fill a source in by hand. Each source keeps quotes with page numbers, your own notes, a
+status (To read, Reading, Read) and tags.
+
+References use Harvard style. **Copy reference**, **Copy citation** and **Copy with citation** (for a quote) are on
+each source, and **Reference list** copies the list for the sources shown, A to Z, keeping italics when pasted into
+Word or Google Docs. Filter by a tag (for example the assignment) first to get the list for one piece of work.
+
+In a note, **Cite** inserts a citation such as (Smith, 2023, p. 4) where the cursor is and lists the source under
+the note. A card's **Sources** section links sources to an assignment. Each source shows where it is used.
+
+The desktop app reads a web page's title, author and date itself. The iPad web app can only read DOIs and ISBNs;
+for other links it saves the link and today's date, and you add the rest.
+
 ## Notifications
 
 Click **Notifications** in the sidebar: a morning summary, reminders at a card's due time (set the time next to

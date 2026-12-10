@@ -3,12 +3,12 @@
    createHistory, dueSummary, sortCards, openCount, SORTS, applySorts, isDone, wipState, cardFromTemplate, templateFromCard, copyCard,
    openCardMenu, openBoardMenu, renderToday, renderSettings, dueQuickPicker, SIZES, nextStep, stampDone, doneToday,
   bindFocus, offerResume, startWhatNow, renderCardExtras, planCardIds, openPark, bindUpdates,
-  stampChanges, scheduleSync, bindSync */
+  stampChanges, scheduleSync, bindSync, renderResearch, renderCardSources */
 
 /* ---------- State ---------- */
 
 let state;
-let view = 'board'; // 'board' | 'notes' | 'today' | 'settings'
+let view = 'board'; // 'board' | 'notes' | 'research' | 'today' | 'settings'
 let filter = emptyFilter();
 const selected = new Set(); // card ids picked with Ctrl+click, Shift+click, Space or the round select button
 let selectAnchor = null; // last card clicked, for Shift+click ranges
@@ -231,9 +231,11 @@ function render() {
   renderFilterState();
   $('tab-board').setAttribute('aria-selected', String(view === 'board'));
   $('tab-notes').setAttribute('aria-selected', String(view === 'notes'));
+  $('tab-research').setAttribute('aria-selected', String(view === 'research'));
   if (view === 'today') renderToday();
   else if (view === 'settings') renderSettings();
   else if (view === 'notes') renderNotes();
+  else if (view === 'research') renderResearch();
   else renderRows();
   renderBulkBar();
 
@@ -290,7 +292,7 @@ function renderSidebar() {
   }, icon(ic), name)));
 }
 
-function switchBoard(id, nextView = view === 'notes' ? 'notes' : 'board') {
+function switchBoard(id, nextView = ['notes', 'research'].includes(view) ? view : 'board') {
   closePopover();
   view = nextView;
   state.activeId = id;
@@ -1067,6 +1069,7 @@ function fillCardDialog() {
   renderCardLabels(card);
   renderChecklist(card);
   renderCardExtras(card);
+  renderCardSources(card);
 }
 
 function renderImportancePicker(card) {
@@ -1320,6 +1323,7 @@ function bindBoards() {
   $('back-btn').onclick = () => { closePopover(); view = 'board'; render(); };
   $('tab-board').onclick = () => { closePopover(); view = 'board'; render(); };
   $('tab-notes').onclick = () => { closePopover(); view = 'notes'; render(); };
+  $('tab-research').onclick = () => { closePopover(); view = 'research'; render(); };
 
   $('archive-btn').onclick = () => { renderArchiveList(); $('archive-dialog').showModal(); };
   $('overview-btn').onclick = toggleOverview;

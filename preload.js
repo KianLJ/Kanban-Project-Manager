@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('storage', {
   focus: () => ipcRenderer.invoke('focus'),
   exportFile: (text, defaultName) => ipcRenderer.invoke('export-file', text, defaultName),
   importFile: () => ipcRenderer.invoke('import-file'),
+  fetchPage: (url) => ipcRenderer.invoke('fetch-page', url),
   updateStatus: () => ipcRenderer.invoke('update-status'),
   checkForUpdates: () => ipcRenderer.invoke('update-check'),
   installUpdate: () => ipcRenderer.invoke('update-install'),
