@@ -475,8 +475,11 @@ function mergeSync(a, b) {
   for (const id of new Set([...fa.keys(), ...fb.keys()])) {
     const x = fa.get(id);
     const y = fb.get(id);
-    const content = !y || (x && x.mt >= y.mt) ? x : y;
-    const place = !y || (x && x.pt >= y.pt) ? x : y;
+    // Newest wins. On a tie, the larger key wins, so every device picks the same copy: a device that
+    // preferred its own copy would overwrite the other's on every sync, forever.
+    const pick = (time, key) => (!y ? x : !x ? y : x[time] !== y[time] ? (x[time] > y[time] ? x : y) : key(x) >= key(y) ? x : y);
+    const content = pick('mt', contentKey);
+    const place = pick('pt', placeKey);
     // Deleted on either side after its last change: stays deleted. A later edit brings it back.
     if ((tombs[id] || 0) > Math.max(content.mt, place.pt)) continue;
     merged.set(id, { ...place, content: content.content, mt: content.mt, kind: content.kind });
@@ -498,7 +501,9 @@ function mergeSync(a, b) {
     });
   });
 
-  const plan = (b.plan?.mt || 0) > (a.plan?.mt || 0) ? b.plan : a.plan;
+  const pm = (p) => p?.mt || 0;
+  const plan = pm(a.plan) !== pm(b.plan) ? (pm(b.plan) > pm(a.plan) ? b.plan : a.plan)
+    : JSON.stringify(b.plan ?? null) > JSON.stringify(a.plan ?? null) ? b.plan : a.plan;
   return { boards, tombs, plan: plan ? JSON.parse(JSON.stringify(plan)) : undefined };
 }
 

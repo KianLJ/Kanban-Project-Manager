@@ -414,3 +414,19 @@ test('a ticked card counts as done without a done list', () => {
   assert.equal(s.doneToday([b], '2026-12-10'), 1);
   assert.equal(s.pickNext([b], '2026-12-10'), null);
 });
+
+test('merging gives the same result on both devices when edit times tie', () => {
+  const s = require('./store.js');
+  const b = s.newBoard('B');
+  b.columns[0].cards.push(s.newCard('x'));
+  const copy = () => ({ boards: JSON.parse(JSON.stringify([b])), tombs: {}, plan: { mt: 5, date: 'd', items: [] } });
+  const pc = copy();
+  const ipad = copy();
+  delete pc.boards[0].columns[0].cards[0].done; // older version: same edit time, one field fewer
+  pc.boards[0].columns[0].cards[0].pt = 1;
+  ipad.boards[0].columns[0].cards[0].pt = 1;
+  ipad.plan.items = ['other'];
+  const one = s.mergeSync(pc, ipad);
+  const two = s.mergeSync(ipad, pc);
+  assert.equal(JSON.stringify(one), JSON.stringify(two));
+});
