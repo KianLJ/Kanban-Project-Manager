@@ -901,3 +901,6 @@ button.list-empty:hover { border-color: var(--accent); color: var(--text); }
   .grip { width: 32px; height: 36px; }
 }
 .touch-ghost.column { max-height: 140px; overflow: hidden; }
+.filter-note { margin: 0; font-size: 13px; color: var(--text-2); }
+.filter-note .link-btn { font-size: 13px; }
+.overview .filter-note { grid-column: 1 / -1; }

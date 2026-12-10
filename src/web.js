@@ -111,7 +111,11 @@
       // A found update announces itself through onUpdate once it has downloaded.
       return reg.waiting || reg.installing ? { state: 'idle' } : { state: 'current', direct: true };
     },
-    installUpdate: async () => reg?.waiting?.postMessage('skip-waiting'),
+    installUpdate: async () => {
+      if (reg?.waiting) reg.waiting.postMessage('skip-waiting');
+      // Home Screen apps on iPad do not always report the switch, so reload regardless.
+      setTimeout(() => location.reload(), 1500);
+    },
     onUpdate: (cb) => { onUpdate = cb; },
   };
 })();

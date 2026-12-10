@@ -5,7 +5,9 @@ const FILES = __FILES__;
 const CACHE = `kanban-${VERSION}`;
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
+  // cache: 'reload' skips the browser's HTTP cache, which can still hold the previous version's files
+  // for a few minutes after a release; without it the "new" version would be the old files.
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))));
   // No skipWaiting here: the app shows "Restart now" and the user decides when to switch.
 });
 

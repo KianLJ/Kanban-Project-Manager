@@ -18,6 +18,8 @@ let syncTimer = null;
 let lastRemote = null; // { etag, text } so unchanged polls cost nothing
 let syncStatus = { state: 'off' }; // off | syncing | synced | offline | error
 let lastSynced = 0;
+let lastWrite = 0;
+let pausedUntil = 0; // GitHub asked us to slow down: no calls before this time
 
 const loadCfg = () => { try { return JSON.parse(localStorage.getItem(CFG_KEY)); } catch { return null; } };
 const saveCfg = (c) => (c ? localStorage.setItem(CFG_KEY, JSON.stringify(c)) : localStorage.removeItem(CFG_KEY));
@@ -48,13 +50,23 @@ async function gh(path, { token = syncCfg?.token, method = 'GET', body, etag } =
   }
   if (res.status === 304) return { notModified: true };
   if (res.status === 401) throw new SyncError('GitHub did not accept the token. It may have expired or been deleted. Connect again with a new token.', 'auth');
+  const why = async () => { try { return (await res.clone().json()).message || ''; } catch { return ''; } };
   if (res.status === 403 || res.status === 429) {
-    throw new SyncError(res.headers.get('x-ratelimit-remaining') === '0'
-      ? 'GitHub is limiting requests for a while. Sync will try again later.'
-      : 'The token does not have permission to use gists. Create one with the gist box ticked.', 'auth');
+    const msg = await why();
+    const reset = Number(res.headers.get('x-ratelimit-reset')) * 1000;
+    const retry = Number(res.headers.get('retry-after')) * 1000;
+    if (retry || res.headers.get('x-ratelimit-remaining') === '0' || /rate limit/i.test(msg)) {
+      // Too many saves in a short time (GitHub's limit on gist edits): wait it out, then carry on by itself.
+      pausedUntil = Date.now() + (retry || (reset > Date.now() ? reset - Date.now() : 60 * 1000));
+      throw new SyncError(`GitHub asked for a pause after many saves. Sync resumes by itself at ${new Date(pausedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. Your changes are safe here.`, 'wait');
+    }
+    throw new SyncError(`The token does not have permission to use gists (GitHub said: “${msg || 'forbidden'}”). Create one with the gist box ticked.`, 'auth');
   }
   if (res.status === 404) return { missing: true };
-  if (!res.ok) throw new SyncError(`GitHub returned an error (${res.status}). Sync will try again.`, 'server');
+  if (!res.ok) {
+    const msg = await why();
+    throw new SyncError(`GitHub returned an error (${res.status}${msg ? `: ${msg}` : ''}). Sync tries again by itself.`, 'server');
+  }
   return { json: await res.json(), etag: res.headers.get('etag') };
 }
 
@@ -128,6 +140,7 @@ function applyMerged(m) {
 async function syncNow() {
   if (!syncCfg) return;
   if (syncing) { syncAgain = true; return; }
+  if (Date.now() < pausedUntil) { scheduleSync(); return; }
   syncing = true;
   setSyncStatus({ state: 'syncing' });
   try {
@@ -144,12 +157,14 @@ async function syncNow() {
         held = busyEditing();
         if (!held) applyMerged(merged);
       }
-      if (text !== normal(remote)) await writeRemote(text);
+      if (text !== normal(remote)) { lastWrite = Date.now(); await writeRemote(text); }
     }
     lastSynced = Date.now();
     setSyncStatus({ state: 'synced' });
   } catch (err) {
-    setSyncStatus({ state: err.kind === 'offline' ? 'offline' : 'error', message: err.message, auth: err.kind === 'auth' });
+    // Only a token problem needs the user; everything else retries by itself.
+    setSyncStatus({ state: { offline: 'offline', auth: 'error' }[err.kind] || 'waiting', message: err.message, auth: err.kind === 'auth' });
+    if (err.kind !== 'auth') scheduleSync(Math.max(30 * 1000, pausedUntil - Date.now()));
   } finally {
     syncing = false;
     if (syncAgain) { syncAgain = false; scheduleSync(4000); }
@@ -157,8 +172,10 @@ async function syncNow() {
 }
 
 // Called on every local save; batches a burst of edits into one write.
-function scheduleSync(delay = 2500) {
+// Writes are spaced at least 15 s apart: GitHub limits how often a gist can be edited.
+function scheduleSync(delay = 4000) {
   if (!syncCfg) return;
+  delay = Math.max(delay, lastWrite + 15 * 1000 - Date.now(), pausedUntil - Date.now());
   clearTimeout(syncTimer);
   syncTimer = setTimeout(syncNow, delay);
 }
@@ -229,6 +246,7 @@ function syncLabel() {
     case 'syncing': return 'Syncing…';
     case 'synced': return `Synced ${ago(lastSynced)}`;
     case 'offline': return 'Offline, saved here';
+    case 'waiting': return 'Sync paused, retrying';
     default: return 'Sync needs attention';
   }
 }

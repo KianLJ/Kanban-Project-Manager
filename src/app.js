@@ -340,14 +340,23 @@ function clearFilters() {
 
 function renderRows() {
   const rows = rowsOf(board());
+  // While filtering, lists with no matching cards step aside so the matches sit together.
+  const filtering = filterCount(filter) > 0;
+  const shown = (col) => !filtering || composerFor === col.id || visibleCards(col).length > 0;
   const rowEls = rows.map((cols, i) => {
-    const row = el('div', { className: 'row' }, ...cols.map(renderColumn), renderAddList(i));
+    const row = el('div', { className: 'row' }, ...cols.filter(shown).map(renderColumn), renderAddList(i));
+    row.dataset.row = i;
     setupColumnDropZone(row, i);
     return row;
   });
   const newRow = el('div', { className: 'new-row', textContent: 'Drop here to start a new row of lists' });
+  newRow.dataset.row = rows.length;
   setupColumnDropZone(newRow, rows.length);
-  $('rows').replaceChildren(...rowEls, newRow);
+  const hidden = board().columns.filter((c) => !shown(c)).length;
+  const note = filtering && hidden ? el('p', { className: 'filter-note', role: 'status' },
+    board().columns.some(shown) ? `${plural(hidden, 'list')} with no matching cards hidden while the filter is on.` : 'No cards match this filter.',
+    ' ', el('button', { type: 'button', className: 'link-btn', textContent: 'Clear filter', onclick: clearFilters })) : '';
+  $('rows').replaceChildren(note, ...rowEls, newRow);
 }
 
 function renderColumn(col) {
@@ -754,7 +763,12 @@ function dropCards(col, visible, id, cardEls, point) {
 }
 
 function dropColumn(zone, row, id, point) {
-  moveColumn(board(), id, row, dropIndex([...zone.querySelectorAll(':scope > .column')], point, 'x'));
+  // Position among the lists on screen to a position in the row (lists hidden by a filter keep their places).
+  const els = [...zone.querySelectorAll(':scope > .column')];
+  const i = dropIndex(els, point, 'x');
+  const rowIds = board().columns.filter((c) => c.row === row).map((c) => c.id);
+  const index = i < els.length ? rowIds.indexOf(els[i].dataset.id) : els.length ? rowIds.indexOf(els.at(-1).dataset.id) + 1 : rowIds.length;
+  moveColumn(board(), id, row, index);
   commit();
   render();
 }
@@ -1431,7 +1445,7 @@ function bindTouch() {
       // Find the drop target before the drag styling goes, since the new-row target only shows during a drag.
       const colEl = d.kind === 'card' && under(e, '.column');
       const zone = d.kind === 'column' && under(e, '.new-row, .row');
-      const row = zone ? [...$('rows').children].indexOf(zone) : -1;
+      const row = zone ? Number(zone.dataset.row) : -1;
       d.el.classList.remove('dragging');
       document.body.classList.remove('dragging-column');
       clearOver();
