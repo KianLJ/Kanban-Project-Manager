@@ -761,3 +761,16 @@ body[data-view="settings"] .back-btn { display: inline-flex; }
 .sidebar-collapsed .today-btn .name { display: none; }
 .sidebar-collapsed .what-now, .sidebar-collapsed .today-btn { justify-content: center; padding: 0; height: 36px; position: relative; }
 .sidebar-collapsed .today-btn .n { position: absolute; top: 2px; right: 2px; font-size: 10px; }
+
+/* ---------- Updates ---------- */
+
+.update-status { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: var(--r-md); background: var(--card); box-shadow: 0 0 0 1px var(--border); font-size: 12.5px; }
+.update-status[hidden] { display: none; }
+.update-status.ready { box-shadow: 0 0 0 1.5px var(--accent); }
+.update-status.ready .btn-primary { align-self: flex-start; }
+.update-status .update-line { display: flex; justify-content: space-between; gap: 8px; }
+.update-status .pct { font-variant-numeric: tabular-nums; color: var(--text-2); }
+.update-status .meter { height: 4px; border-radius: 2px; background: var(--list); overflow: hidden; }
+.update-status .meter span { display: block; height: 100%; background: var(--accent); }
+.update-status .link-btn { align-self: flex-start; }
+.version.link-btn { color: var(--text-2); font-size: 12px; }

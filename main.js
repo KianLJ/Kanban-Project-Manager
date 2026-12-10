@@ -64,6 +64,48 @@ ipcMain.handle('focus', (e) => {
   win.focus();
 });
 
+/* ---------- Updates ----------
+   The app shows every step: checking, downloading with progress, ready to restart, up to date, failed.
+   States: dev | idle | checking | current | downloading | ready | error. `manual` marks a check the user asked for. */
+
+let update = { state: app.isPackaged ? 'idle' : 'dev' };
+let manualCheck = false;
+
+function sendUpdate(next) {
+  update = { ...next, manual: manualCheck };
+  for (const w of BrowserWindow.getAllWindows()) w.webContents.send('update', update);
+}
+
+function checkForUpdates(manual = false) {
+  if (!app.isPackaged || ['downloading', 'ready'].includes(update.state)) return;
+  manualCheck = manual;
+  // Failures arrive through the 'error' event; this catch only stops an unhandled rejection.
+  autoUpdater.checkForUpdates().catch(() => {});
+}
+
+function setupUpdater() {
+  if (!app.isPackaged) return;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true; // closing the app also installs a downloaded update
+  autoUpdater.on('checking-for-update', () => sendUpdate({ state: 'checking' }));
+  autoUpdater.on('update-not-available', () => sendUpdate({ state: 'current' }));
+  autoUpdater.on('update-available', (info) => sendUpdate({ state: 'downloading', version: info.version, percent: 0 }));
+  autoUpdater.on('download-progress', (p) => sendUpdate({ state: 'downloading', version: update.version, percent: Math.floor(p.percent) }));
+  autoUpdater.on('update-downloaded', (info) => sendUpdate({ state: 'ready', version: info.version }));
+  autoUpdater.on('error', (err) => {
+    const offline = /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ERR_INTERNET|ERR_NAME_NOT_RESOLVED|ERR_NETWORK/i.test(String(err?.message));
+    sendUpdate({ state: 'error', wasDownloading: update.state === 'downloading', version: update.version,
+      message: offline ? 'You appear to be offline.' : 'GitHub could not be reached or the download failed.' });
+  });
+  checkForUpdates();
+  setInterval(() => checkForUpdates(), 4 * 60 * 60 * 1000); // long sessions still hear about new versions
+}
+
+ipcMain.handle('update-status', () => update);
+ipcMain.handle('update-check', () => { checkForUpdates(true); return update; });
+// Silent install, then reopen the app: the user sees it close and come back on the new version.
+ipcMain.handle('update-install', () => { if (update.state === 'ready') setImmediate(() => autoUpdater.quitAndInstall(true, true)); });
+
 app.setAppUserModelId('local.kanban.projectmanager'); // needed for Windows notifications
 
 app.whenReady().then(() => {
@@ -82,9 +124,8 @@ app.whenReady().then(() => {
   win.loadFile(path.join(__dirname, 'src', 'index.html'));
   nativeTheme.on('updated', () => win.setTitleBarOverlay(overlay()));
 
-  // Checks GitHub Releases, downloads in the background, installs on next quit.
-  // Errors (offline, no release yet) are logged only, so the app still opens.
-  if (app.isPackaged) autoUpdater.checkForUpdatesAndNotify().catch((err) => console.error(err));
+  // Wait for the page so it hears the first update events.
+  win.webContents.once('did-finish-load', setupUpdater);
 });
 
 app.on('window-all-closed', () => app.quit());

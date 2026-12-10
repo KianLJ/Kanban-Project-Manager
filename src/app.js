@@ -2,7 +2,7 @@
    moveColumn, compactRows, toggleLabelOnCards, moveItem, dueStatus, emptyFilter, filterCount, matchesFilter,
    createHistory, dueSummary, sortCards, openCount, wipState, cardFromTemplate, templateFromCard, copyCard,
    openCardMenu, openBoardMenu, renderToday, renderSettings, dueQuickPicker, SIZES, nextStep, stampDone, doneToday,
-  bindFocus, offerResume, startWhatNow, renderCardExtras, planCardIds, openPark */
+  bindFocus, offerResume, startWhatNow, renderCardExtras, planCardIds, openPark, bindUpdates */
 
 /* ---------- State ---------- */
 
@@ -1344,10 +1344,20 @@ async function init() {
   bindFocus();
   $('collapse-btn').onclick = toggleSidebar;
   render();
-  if (res.error) toast(res.error, { error: true });
-  else offerResume();
 
-  $('version').textContent = 'v' + (await window.storage.version());
+  const version = await window.storage.version();
+  $('version').textContent = 'v' + version;
+  // Existing data with a different saved version means this launch is the first after an update.
+  const updated = Boolean(res.data) && state.settings.lastVersion !== version;
+  state.settings.lastVersion = version;
+  persist();
+  if (res.error) toast(res.error, { error: true });
+  else if (updated) {
+    toast(`Updated to version ${version}. All your boards are here.`, { duration: 8000 });
+    setTimeout(offerResume, 8500);
+  } else offerResume();
+  bindUpdates();
+
   setTimeout(checkReminders, 3000);
   setInterval(checkReminders, 15 * 60 * 1000); // catches the date changing while the app stays open
 }

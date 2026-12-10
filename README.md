@@ -61,4 +61,4 @@ git tag v0.3.0
 git push origin v0.3.0
 ```
 
-GitHub Actions builds the installer and publishes a GitHub Release. Installed copies check for updates on launch, download in the background, and install when the app closes.
+GitHub Actions builds the installer and publishes a GitHub Release. Installed copies check on launch and every 4 hours, show download progress in the sidebar, then offer **Restart now** (the app installs silently and reopens). If you skip that, the update installs when the app closes. The first launch on a new version shows "Updated to version X". Click the version number in the sidebar to check by hand.
