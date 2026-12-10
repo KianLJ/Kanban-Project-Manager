@@ -53,6 +53,7 @@ function renderUpdate(u) {
         el('button', { type: 'button', className: 'link-btn', textContent: 'Try again', onclick: checkForUpdatesNow }));
       break;
     case 'dev':
+      if (!u.manual) return hide();
       show(el('span', { textContent: 'Updates only run in the installed app.' }));
       later();
       break;
@@ -64,7 +65,7 @@ function renderUpdate(u) {
 async function checkForUpdatesNow() {
   const u = await window.storage.checkForUpdates();
   // Packaged builds answer through onUpdate events; dev builds and in-progress downloads answer here.
-  if (u.state === 'dev' || u.state === 'downloading' || u.state === 'ready') renderUpdate({ ...u, manual: true });
+  if (u.direct || ['dev', 'downloading', 'ready'].includes(u.state)) renderUpdate({ ...u, manual: true });
 }
 
 async function restartToUpdate() {

@@ -2,7 +2,8 @@
    moveColumn, compactRows, toggleLabelOnCards, moveItem, dueStatus, emptyFilter, filterCount, matchesFilter,
    createHistory, dueSummary, sortCards, openCount, wipState, cardFromTemplate, templateFromCard, copyCard,
    openCardMenu, openBoardMenu, renderToday, renderSettings, dueQuickPicker, SIZES, nextStep, stampDone, doneToday,
-  bindFocus, offerResume, startWhatNow, renderCardExtras, planCardIds, openPark, bindUpdates */
+  bindFocus, offerResume, startWhatNow, renderCardExtras, planCardIds, openPark, bindUpdates,
+  stampChanges, scheduleSync, bindSync */
 
 /* ---------- State ---------- */
 
@@ -77,13 +78,19 @@ const snapshot = () => JSON.stringify({ boards: state.boards, activeId: state.ac
 
 function persist() {
   window.storage.save(state).catch((err) => toast(`Changes could not be saved: ${err.message}`, { error: true }));
+  scheduleSync();
 }
 
 // Call after every change to board data. Typing bursts (coalesce) become one undo step.
 function commit({ coalesce = false } = {}) {
   if (stampDone(state.boards, today())) celebrate = true;
-  const now = snapshot();
+  let now = snapshot();
   if (now === lastSnapshot) return;
+  // Stamp what changed, so sync can merge it with edits made on other devices.
+  // shortcut: re-parses the previous snapshot on every change; fine for personal-size data, cache it if it grows large.
+  stampChanges(JSON.parse(lastSnapshot).boards, state.boards, Date.now(), state.tombs);
+  state.settings.pristine = false;
+  now = snapshot();
   if (!(coalesce && Date.now() - lastCommitAt < 1200)) history.record(lastSnapshot);
   lastSnapshot = now;
   lastCommitAt = coalesce ? Date.now() : 0;
@@ -92,9 +99,11 @@ function commit({ coalesce = false } = {}) {
 
 function restore(snap, message) {
   const s = JSON.parse(snap);
+  const prev = state.boards;
   state.boards = s.boards;
   state.activeId = s.activeId;
-  lastSnapshot = snap;
+  stampChanges(prev, state.boards, Date.now(), state.tombs); // an undo is a new change for other devices
+  lastSnapshot = snapshot();
   lastCommitAt = 0;
   persist();
   render();
@@ -287,9 +296,16 @@ function switchBoard(id, nextView = 'board') {
   render();
 }
 
+// Windows draws the title bar from nativeTheme; the attribute covers browsers (the iPad web app).
+function applyTheme(mode) {
+  window.storage.setTheme(mode);
+  if (mode === 'light' || mode === 'dark') document.documentElement.dataset.theme = mode;
+  else delete document.documentElement.dataset.theme;
+}
+
 function setTheme(mode) {
   state.settings.theme = mode;
-  window.storage.setTheme(mode);
+  applyTheme(mode);
   persist();
   renderSidebar();
 }
@@ -1263,6 +1279,37 @@ function bindPan() {
   });
 }
 
+/* ---------- Touch ---------- */
+
+// Touch screens have no right-click: holding a finger still for half a second opens the same menu.
+function bindLongPress() {
+  let timer = null;
+  let start = null;
+  let swallowClick = false;
+  const cancel = () => { clearTimeout(timer); timer = null; };
+  document.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch') return;
+    start = { x: e.clientX, y: e.clientY, target: e.target };
+    cancel();
+    timer = setTimeout(() => {
+      timer = null;
+      const t = start.target.closest?.('.card, .today-item, .column-header, #board-list button');
+      if (!t || start.target.closest('input, textarea')) return;
+      swallowClick = true; // lifting the finger must not also open the card
+      t.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: start.x, clientY: start.y }));
+    }, 500);
+  }, { passive: true });
+  document.addEventListener('pointermove', (e) => {
+    if (timer && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) cancel();
+  }, { passive: true });
+  for (const type of ['pointerup', 'pointercancel', 'dragstart']) document.addEventListener(type, cancel, { passive: true });
+  document.addEventListener('click', (e) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    if (!e.target.closest('.popover')) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+}
+
 /* ---------- Global keyboard ---------- */
 
 function bindKeys() {
@@ -1306,7 +1353,9 @@ function checkReminders() {
   persist();
   if (!overdue && !dueToday) return;
   const parts = [dueToday && `${plural(dueToday, 'card')} due today`, overdue && `${plural(overdue, 'card')} from earlier still open`].filter(Boolean);
-  const n = new Notification('Kanban', { body: parts.join(', ') + '.' });
+  if (!('Notification' in window) || Notification.permission === 'denied') return; // iPad web app: reminders stay in Today
+  let n;
+  try { n = new Notification('Kanban', { body: parts.join(', ') + '.' }); } catch { return; }
   n.onclick = () => {
     window.storage.focus();
     view = 'today';
@@ -1329,11 +1378,11 @@ async function init() {
   state = res.data;
   if (!state) {
     const b = newBoard('My board');
-    state = { boards: [b], activeId: b.id };
+    state = { boards: [b], activeId: b.id, settings: { pristine: true } }; // pristine: sync may replace it
   }
   migrate(state);
   if (!board()) state.activeId = state.boards[0].id;
-  window.storage.setTheme(state.settings.theme);
+  applyTheme(state.settings.theme);
   lastSnapshot = snapshot();
 
   bindBoards();
@@ -1341,6 +1390,7 @@ async function init() {
   bindLabels();
   bindKeys();
   bindPan();
+  bindLongPress();
   bindFocus();
   $('collapse-btn').onclick = toggleSidebar;
   render();
@@ -1357,6 +1407,7 @@ async function init() {
     setTimeout(offerResume, 8500);
   } else offerResume();
   bindUpdates();
+  bindSync();
 
   setTimeout(checkReminders, 3000);
   setInterval(checkReminders, 15 * 60 * 1000); // catches the date changing while the app stays open

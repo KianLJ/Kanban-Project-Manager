@@ -35,8 +35,9 @@
   background: var(--bg);
 }
 
+/* Dark tokens: follow Windows/iPadOS unless the user picked Light; or forced with the Dark choice. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
     --bg: #17181a;
     --sidebar: #1b1c1f;
@@ -57,6 +58,27 @@
     --warn-soft: rgba(233, 169, 79, .14);
     --shadow-pop: 0 12px 32px rgba(0, 0, 0, .5), 0 1px 3px rgba(0, 0, 0, .4);
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #17181a;
+  --sidebar: #1b1c1f;
+  --list: #202124;
+  --card: #2a2b2f;
+  --hover: #313338;
+  --border: #34363b;
+  --border-strong: #464950;
+  --text: #e8e8ea;
+  --text-2: #a4a7ae;
+  --accent: #6cc4b0;
+  --accent-soft: rgba(108, 196, 176, .16);
+  --on-accent: #0d1b17;
+  --danger: #ff9186;
+  --danger-soft: rgba(255, 145, 134, .14);
+  --on-danger: #2a0e0b;
+  --warn: #e9a94f;
+  --warn-soft: rgba(233, 169, 79, .14);
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, .5), 0 1px 3px rgba(0, 0, 0, .4);
 }
 
 * { box-sizing: border-box; }
@@ -774,3 +796,55 @@ body[data-view="settings"] .back-btn { display: inline-flex; }
 .update-status .meter span { display: block; height: 100%; background: var(--accent); }
 .update-status .link-btn { align-self: flex-start; }
 .version.link-btn { color: var(--text-2); font-size: 12px; }
+
+/* ---------- Sync ---------- */
+
+.sync-btn { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--r-sm); color: var(--text-2); font-size: 12.5px; text-align: left; }
+.sync-btn:hover { background: var(--hover); color: var(--text); }
+.sync-btn .icon { flex-shrink: 0; }
+.sync-btn.synced .icon { color: var(--accent); }
+.sync-btn.error { color: var(--warn); font-weight: 600; }
+.sync-dialog { width: min(480px, 92vw); padding: 18px 20px 20px; }
+.sync-body { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
+.sync-body p, .sync-body ol { margin: 0; }
+.sync-steps { padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.sync-body a { color: var(--accent); }
+.sync-body input { width: 100%; }
+.sync-body .dialog-actions { margin-top: 0; }
+.sync-error, .sync-state.error { color: var(--warn); font-weight: 600; }
+.sync-state.synced { color: var(--accent); }
+.sidebar-collapsed .sync-btn { justify-content: center; padding: 8px 0; }
+.sidebar-collapsed .sync-btn .name { display: none; }
+
+/* ---------- Web app and touch (iPad) ---------- */
+
+/* No Windows title-bar buttons in the browser, so the header needs no room for them. */
+.web .board-header { padding-right: 16px; }
+.web body { height: 100dvh; }
+.web .drag { -webkit-app-region: none; }
+
+/* Long-press opens the app's own menu, so the system's copy/lookup callout is off on cards and lists. */
+.card, .today-item, .column-header, .board-list button { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* No hover on touch screens: controls that appear on hover are always shown. */
+@media (hover: none) {
+  .grip, .card-select, .checklist .btn-icon { opacity: 1; }
+}
+
+/* Fingers need bigger targets than a mouse pointer. */
+@media (pointer: coarse) {
+  .btn-quiet, .btn-primary, .btn-danger { height: 40px; }
+  .btn-icon { min-width: 40px; min-height: 40px; }
+  .menu-item { padding: 10px 12px; }
+  .board-list button, .today-btn, .sync-btn { padding-top: 10px; padding-bottom: 10px; }
+  .seg button { height: 36px; }
+}
+
+/* Narrow windows (iPad portrait): toolbar buttons keep their icons and names for screen readers, drop the visible words. */
+@media (max-width: 1000px) {
+  .search { width: 150px; }
+  .search kbd { display: none; }
+  .toolbar .btn-quiet { font-size: 0; gap: 0; padding: 0 9px; }
+  .toolbar .btn-quiet .count-pill { font-size: 11px; margin-left: 4px; }
+  .board-header { gap: 8px; }
+}

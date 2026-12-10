@@ -1,0 +1,26 @@
+/* Service worker for the web app: keeps every app file on the device so it opens with no connection.
+   scripts/build-web.js fills in the version and the file list. */
+const VERSION = '__VERSION__';
+const FILES = __FILES__;
+const CACHE = `kanban-${VERSION}`;
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)));
+  // No skipWaiting here: the app shows "Restart now" and the user decides when to switch.
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil((async () => {
+    for (const key of await caches.keys()) if (key !== CACHE) await caches.delete(key);
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('message', (e) => { if (e.data === 'skip-waiting') self.skipWaiting(); });
+
+// App files come from the cache; anything else (GitHub sync calls) goes straight to the network.
+self.addEventListener('fetch', (e) => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.endsWith('/version.json')) return;
+  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request)));
+});

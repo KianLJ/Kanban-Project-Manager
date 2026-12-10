@@ -4,7 +4,7 @@ const {
   newBoard, newCard, newColumn, moveCard, isOverdue, migrate, rowsOf, moveColumn, toggleLabelOnCards, moveItem,
   dueStatus, emptyFilter, filterCount, matchesFilter, createHistory, dueSummary,
   todayItems, sortCards, wipState, copyCard, templateFromCard, cardFromTemplate, cloneBoard, exportBoards, parseImport,
-  nextStep, pickNext, stampDone, doneToday, planItems, togglePlan,
+  nextStep, pickNext, stampDone, doneToday, planItems, togglePlan, stampChanges, mergeSync, pruneTombs,
 } = require('./store.js');
 
 const card = (title, extra = {}) => ({ ...newCard(title), ...extra });
@@ -304,4 +304,84 @@ test('cards already in done lists before v0.6 do not count as done today', () =>
   assert.strictEqual(doneToday([b], t), 0);
   const [imp] = parseImport(JSON.stringify({ boards: [{ columns: [{ name: 'Done', cards: [{ title: 'x' }] }] }] }));
   assert.strictEqual(doneToday([imp], t), 0);
+});
+
+/* ---------- Sync ---------- */
+
+const clone = (x) => JSON.parse(JSON.stringify(x));
+// One shared starting point, then two devices edit their own copies offline.
+function twoDevices() {
+  const b = newBoard('Shared');
+  b.columns[0].cards.push(card('Alpha'), card('Beta'), card('Gamma'));
+  const base = { boards: [b], tombs: {} };
+  stampChanges([], base.boards, 1, base.tombs);
+  return [clone(base), clone(base)];
+}
+const edit = (dev, now, fn) => { const prev = clone(dev.boards); fn(dev.boards[0]); stampChanges(prev, dev.boards, now, dev.tombs); };
+const titles = (s) => s.boards[0].columns.map((c) => c.cards.map((k) => k.title));
+
+test('sync: edits to different cards on two devices both survive', () => {
+  const [pc, pad] = twoDevices();
+  edit(pc, 10, (b) => { b.columns[0].cards[0].title = 'Alpha (pc)'; });
+  edit(pad, 20, (b) => { b.columns[0].cards[2].title = 'Gamma (ipad)'; });
+  const m = mergeSync(pc, pad);
+  assert.deepStrictEqual(titles(m)[0], ['Alpha (pc)', 'Beta', 'Gamma (ipad)']);
+  assert.deepStrictEqual(titles(mergeSync(pad, pc)), titles(m), 'order of merging does not matter');
+});
+
+test('sync: moving a card does not undo an older edit to it from another device', () => {
+  const [pc, pad] = twoDevices();
+  edit(pad, 10, (b) => { b.columns[0].cards[1].title = 'Beta renamed'; });
+  edit(pc, 20, (b) => { moveCard(b, b.columns[0].cards[1].id, b.columns[1].id, 0); });
+  const m = mergeSync(pc, pad);
+  assert.deepStrictEqual(titles(m), [['Alpha', 'Gamma'], ['Beta renamed'], []]);
+});
+
+test('sync: same card edited on both, the newer edit wins', () => {
+  const [pc, pad] = twoDevices();
+  edit(pc, 10, (b) => { b.columns[0].cards[0].title = 'old'; });
+  edit(pad, 20, (b) => { b.columns[0].cards[0].title = 'new'; });
+  assert.strictEqual(titles(mergeSync(pc, pad))[0][0], 'new');
+});
+
+test('sync: deletes spread, and a card added to a list deleted elsewhere is kept', () => {
+  const [pc, pad] = twoDevices();
+  edit(pc, 10, (b) => { b.columns[0].cards.splice(1, 1); }); // delete Beta
+  edit(pc, 11, (b) => { b.columns.splice(1, 1); }); // delete Doing
+  edit(pad, 20, (b) => { b.columns[1].cards.push(card('Added on iPad')); });
+  const m = mergeSync(pc, pad);
+  assert.deepStrictEqual(m.boards[0].columns.map((c) => c.name), ['To Do', 'Done']);
+  assert.deepStrictEqual(titles(m)[0], ['Alpha', 'Gamma', 'Added on iPad']);
+});
+
+test('sync: new items from both devices are combined, and nothing changes on a re-merge', () => {
+  const [pc, pad] = twoDevices();
+  edit(pc, 10, (b) => { b.columns[2].cards.push(card('From PC')); });
+  edit(pad, 12, (b) => { b.columns[2].cards.push(card('From iPad')); b.labels[0].name = 'Urgent'; });
+  pad.boards.push(newBoard('iPad board'));
+  stampChanges(clone(pad.boards.slice(0, 1)), pad.boards, 13, pad.tombs);
+  const m = mergeSync(pc, pad);
+  assert.deepStrictEqual(titles(m)[2].sort(), ['From PC', 'From iPad'].sort());
+  assert.strictEqual(m.boards[0].labels[0].name, 'Urgent');
+  assert.deepStrictEqual(m.boards.map((b) => b.name), ['Shared', 'iPad board']);
+  assert.deepStrictEqual(mergeSync(m, m), m);
+  assert.deepStrictEqual(mergeSync(m, pc).boards, m.boards);
+});
+
+test('sync: undoing a delete brings the item back everywhere', () => {
+  const [pc, pad] = twoDevices();
+  const before = clone(pc.boards);
+  edit(pc, 10, (b) => { b.columns[0].cards.splice(0, 1); });
+  // Undo restores the old copy; stamping it again marks Alpha as changed now, after its tombstone.
+  const prev = clone(pc.boards);
+  pc.boards = clone(before);
+  stampChanges(prev, pc.boards, 15, pc.tombs);
+  assert.deepStrictEqual(titles(mergeSync(pc, pad))[0], ['Alpha', 'Beta', 'Gamma']);
+});
+
+test('sync: newer Today plan wins; old tombstones are pruned', () => {
+  const a = { boards: [], tombs: { x: 1, y: 100 * 86400000 }, plan: { date: 'd', ids: [], mt: 5 } };
+  const b = { boards: [], tombs: {}, plan: { date: 'd', ids: [{ boardId: 'b', cardId: 'c' }], mt: 9 } };
+  assert.strictEqual(mergeSync(a, b).plan.ids.length, 1);
+  assert.deepStrictEqual(Object.keys(pruneTombs({ ...a.tombs }, 120 * 86400000)), ['y']);
 });

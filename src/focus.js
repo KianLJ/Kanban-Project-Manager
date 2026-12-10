@@ -148,8 +148,9 @@ function timerDone() {
 }
 
 function notifyIfAway(body) {
-  if (document.hasFocus()) return;
-  const n = new Notification('Kanban focus', { body });
+  if (document.hasFocus() || !('Notification' in window)) return;
+  let n;
+  try { n = new Notification('Kanban focus', { body }); } catch { return; }
   n.onclick = () => window.storage.focus();
 }
 

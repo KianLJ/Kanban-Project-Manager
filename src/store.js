@@ -44,6 +44,7 @@ function migrate(state) {
     theme: 'system', lastReminder: '', focusMinutes: 15, lastFocus: null, sidebarCollapsed: false,
     plan: { date: '', ids: [] }, ...state.settings,
   };
+  state.tombs ??= {};
   // One time: give existing Doing lists the new default limit of 3, unless they already have one.
   const applyDoingLimit = state.boards && !state.settings.doingLimitApplied;
   state.settings.doingLimitApplied = true;
@@ -205,6 +206,7 @@ function createHistory(limit = 100) {
       undo.push(current);
       return redo.pop();
     },
+    clear() { undo.length = 0; redo.length = 0; },
   };
 }
 
@@ -377,14 +379,112 @@ function planItems(boards, plan, today) {
 }
 
 // Add or remove a card from today's plan. Returns false when the plan is already full.
-function togglePlan(settings, today, boardId, cardId) {
+function togglePlan(settings, today, boardId, cardId, now = Date.now()) {
   if (settings.plan.date !== today) settings.plan = { date: today, ids: [] };
+  settings.plan.mt = now; // the plan syncs between devices, newest wins
   const ids = settings.plan.ids;
   const i = ids.findIndex((x) => x.cardId === cardId);
   if (i >= 0) { ids.splice(i, 1); return true; }
   if (ids.length >= PLAN_MAX) return false;
   ids.push({ boardId, cardId });
   return true;
+}
+
+/* ---------- Sync: change stamps and merging ----------
+   Every board, list, card, label and template carries two times:
+     mt  when its content last changed
+     pt  when its place last changed (which parent, which position)
+   Keeping them apart means moving a card on one device never undoes an edit made to it on another.
+   Deleted ids go in `tombs` (id -> time). Merging takes, per item, the newest content and the newest place. */
+
+const without = (o, ...keys) => { const c = { ...o }; for (const k of keys) delete c[k]; return c; };
+
+// Flat view of all synced items: id -> { kind, item (no children), parent, board, index }.
+function flatten(boards) {
+  const out = new Map();
+  const add = (kind, item, children, parent, board, index) => out.set(item.id, {
+    kind, parent, board, index, mt: item.mt || 0, pt: item.pt || 0,
+    content: without(item, 'mt', 'pt', ...children),
+  });
+  boards.forEach((b, bi) => {
+    add('board', b, ['columns', 'labels', 'templates'], null, b.id, bi);
+    b.labels.forEach((l, i) => add('label', l, [], b.id, b.id, i));
+    b.templates.forEach((t, i) => add('template', t, [], b.id, b.id, i));
+    b.columns.forEach((c, ci) => {
+      add('column', c, ['cards'], b.id, b.id, ci);
+      c.cards.forEach((k, i) => add('card', k, [], c.id, b.id, i));
+    });
+  });
+  return out;
+}
+
+const contentKey = (e) => JSON.stringify(e.content);
+const placeKey = (e) => JSON.stringify([e.parent, e.index]);
+
+// After a local change: stamp what changed since `prev`, tombstone what disappeared. Returns true if anything changed.
+function stampChanges(prevBoards, boards, now, tombs) {
+  const before = flatten(prevBoards);
+  const after = flatten(boards);
+  let changed = false;
+  const items = new Map();
+  boards.forEach((b) => {
+    items.set(b.id, b);
+    for (const l of b.labels) items.set(l.id, l);
+    for (const t of b.templates) items.set(t.id, t);
+    for (const c of b.columns) { items.set(c.id, c); for (const k of c.cards) items.set(k.id, k); }
+  });
+  for (const [id, e] of after) {
+    const old = before.get(id);
+    const item = items.get(id);
+    if (!old || contentKey(old) !== contentKey(e)) { item.mt = now; changed = true; }
+    if (!old || placeKey(old) !== placeKey(e)) { item.pt = now; changed = true; }
+  }
+  for (const id of before.keys()) if (!after.has(id)) { tombs[id] = now; changed = true; }
+  return changed;
+}
+
+// Merge two copies ({ boards, tombs, plan }) into a new one. Pure: inputs are not changed.
+function mergeSync(a, b) {
+  const tombs = { ...a.tombs };
+  for (const [id, t] of Object.entries(b.tombs || {})) tombs[id] = Math.max(tombs[id] || 0, t);
+  const fa = flatten(a.boards);
+  const fb = flatten(b.boards);
+  const merged = new Map();
+  for (const id of new Set([...fa.keys(), ...fb.keys()])) {
+    const x = fa.get(id);
+    const y = fb.get(id);
+    const content = !y || (x && x.mt >= y.mt) ? x : y;
+    const place = !y || (x && x.pt >= y.pt) ? x : y;
+    // Deleted on either side after its last change: stays deleted. A later edit brings it back.
+    if ((tombs[id] || 0) > Math.max(content.mt, place.pt)) continue;
+    merged.set(id, { ...place, content: content.content, mt: content.mt, kind: content.kind });
+  }
+  const order = (list) => list.sort((p, q) => p.index - q.index || q.pt - p.pt || (p.content.id < q.content.id ? -1 : 1));
+  const of = (kind, parent) => order([...merged.values()].filter((e) => e.kind === kind && e.parent === parent));
+  const build = (e, extra = {}) => ({ ...JSON.parse(JSON.stringify(e.content)), mt: e.mt, pt: e.pt, ...extra });
+
+  const boards = order([...merged.values()].filter((e) => e.kind === 'board')).map((be) => {
+    const columns = of('column', be.content.id).map((ce) => build(ce, { cards: of('card', ce.content.id).map((k) => build(k)) }));
+    // A card whose list was deleted elsewhere lands in the board's first list instead of vanishing.
+    const colIds = new Set(columns.map((c) => c.id));
+    const orphans = order([...merged.values()].filter((e) => e.kind === 'card' && e.board === be.content.id && !colIds.has(e.parent)));
+    if (orphans.length && columns.length) columns[0].cards.push(...orphans.map((k) => build(k)));
+    return build(be, {
+      columns,
+      labels: of('label', be.content.id).map((l) => build(l)),
+      templates: of('template', be.content.id).map((t) => build(t)),
+    });
+  });
+
+  const plan = (b.plan?.mt || 0) > (a.plan?.mt || 0) ? b.plan : a.plan;
+  return { boards, tombs, plan: plan ? JSON.parse(JSON.stringify(plan)) : undefined };
+}
+
+// Drop tombstones older than `days`, so the synced document does not grow forever.
+function pruneTombs(tombs, now, days = 90) {
+  const cutoff = now - days * 86400000;
+  for (const [id, t] of Object.entries(tombs)) if (t < cutoff) delete tombs[id];
+  return tombs;
 }
 
 // Rebuild one imported board from untrusted JSON: keep only known fields with the right types.
@@ -446,6 +546,7 @@ function parseImport(text) {
 
 if (typeof module !== 'undefined') {
   module.exports = {
+    stampChanges, mergeSync, pruneTombs, flatten,
     PALETTE, IMPORTANCE, SIZES, PLAN_MAX, nextStep, pickNext, stampDone, doneToday, planItems, togglePlan, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard,
     rowsOf, moveColumn, compactRows, toggleLabelOnCards, moveItem, isOverdue, addDays, dueStatus,
     emptyFilter, filterCount, matchesFilter, createHistory, dueSummary, todayItems, sortCards, openCount,

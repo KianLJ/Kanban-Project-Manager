@@ -30,6 +30,24 @@ Desktop kanban board for Windows, built with Electron.
 - Light and dark themes, following Windows by default
 - Data saved to `%APPDATA%\kanban-project-manager\data.json`
 
+## iPad (web app) and sync
+
+The same app runs in a browser and installs to the iPad Home Screen, working offline:
+
+1. One time: on GitHub, open the repo's **Settings > Pages** and set **Source** to **GitHub Actions**.
+   Every push to `main` then publishes the web app to `https://kianlj.github.io/Kanban-Project-Manager/`.
+2. On the iPad, open that address in Safari, tap **Share > Add to Home Screen**.
+
+Sync keeps boards the same on every device through a secret gist on your GitHub account:
+
+1. In the app, click **Sync is off** (bottom of the sidebar) and follow the link to create a token with only **gist** ticked.
+2. Paste the token and press Connect. Do the same on each device with the same token.
+
+Each device keeps a full copy and works offline. When online it merges with the gist every 30 seconds and after
+changes. Edits to different cards on different devices all survive; if the same card is edited on two devices,
+the newer edit wins. The token is stored on the device only (never in exports). Build the web app locally with
+`npm run build:web` (output in `web-dist/`).
+
 ## Develop
 
 ```powershell
