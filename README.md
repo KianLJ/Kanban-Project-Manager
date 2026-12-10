@@ -45,6 +45,9 @@ The same app runs in a browser and installs to the iPad Home Screen, working off
    Every push to `main` then publishes the web app to `https://kianlj.github.io/Kanban-Project-Manager/`.
 2. On the iPad, open that address in Safari, tap **Share > Add to Home Screen**.
 
+On an iPhone the same steps work. On a phone the boards and Today open from the menu button at the top left,
+Board / Notes / Research sit at the bottom, lists are swiped sideways, and cards open full screen.
+
 Sync keeps boards the same on every device through a secret gist on your GitHub account:
 
 1. In the app, click **Sync is off** (bottom of the sidebar) and follow the link to create a token with only **gist** ticked.

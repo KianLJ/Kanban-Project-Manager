@@ -26,6 +26,7 @@ const LABEL_TYPE = 'application/x-label';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 const $ = (id) => document.getElementById(id);
+const phone = matchMedia('(max-width: 700px)'); // iPhone and other small screens: the sidebar becomes a drawer
 const board = () => state.boards.find((b) => b.id === state.activeId);
 const today = () => new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD in local time
 const activeCards = (b = board()) => b.columns.flatMap((c) => c.cards.filter((k) => !k.archived));
@@ -266,7 +267,7 @@ function renderSidebar() {
     $('done-today').classList.add('pop');
   }
   celebrate = false;
-  document.body.classList.toggle('sidebar-collapsed', state.settings.sidebarCollapsed);
+  document.body.classList.toggle('sidebar-collapsed', state.settings.sidebarCollapsed && !phone.matches);
   $('collapse-btn').ariaLabel = state.settings.sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
   $('collapse-btn').title = `${state.settings.sidebarCollapsed ? 'Expand' : 'Collapse'} sidebar (Ctrl+B)`;
   $('collapse-btn').ariaExpanded = String(!state.settings.sidebarCollapsed);
@@ -1339,6 +1340,27 @@ function bindBoards() {
 
 /* ---------- Sidebar ---------- */
 
+/* ---------- Phone drawer: the sidebar slides in from the left ---------- */
+
+function setDrawer(open) {
+  document.body.classList.toggle('drawer-open', open);
+  $('menu-btn').ariaExpanded = String(open);
+  if (open) $('sidebar').querySelector('button[aria-current="page"], button')?.focus();
+}
+
+function bindDrawer() {
+  $('menu-btn').onclick = () => setDrawer(!document.body.classList.contains('drawer-open'));
+  $('scrim').onclick = () => setDrawer(false);
+  // Picking a board, Today or What now closes the drawer; the theme switch and sync keep it open
+  $('sidebar').addEventListener('click', (e) => {
+    if (phone.matches && e.target.closest('button') && !e.target.closest('.sidebar-foot')) setDrawer(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('drawer-open')) { setDrawer(false); $('menu-btn').focus(); }
+  });
+  phone.addEventListener('change', () => { if (!phone.matches) setDrawer(false); renderSidebar(); });
+}
+
 function toggleSidebar() {
   state.settings.sidebarCollapsed = !state.settings.sidebarCollapsed;
   persist();
@@ -1554,6 +1576,7 @@ async function init() {
   bindTouch();
   bindFocus();
   $('collapse-btn').onclick = toggleSidebar;
+  bindDrawer();
   render();
 
   const version = await window.storage.version();
