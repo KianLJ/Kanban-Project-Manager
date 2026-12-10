@@ -30,6 +30,13 @@ Desktop kanban board for Windows, built with Electron.
 - Light and dark themes, following Windows by default
 - Data saved to `%APPDATA%\kanban-project-manager\data.json`
 
+## Reading a full board
+
+- **Overview** (toolbar, or press O) fits every list on one screen and shrinks cards to their titles.
+- **Keep cards sorted by** (list menu) re-sorts the list after every change until you pick it again.
+- Boards with no done list get a tick on each card: ticked cards are crossed out, smaller, and sink to the bottom.
+- On iPad: hold a card for its menu, hold and move to drag it; drag lists by their grip.
+
 ## iPad (web app) and sync
 
 The same app runs in a browser and installs to the iPad Home Screen, working offline:

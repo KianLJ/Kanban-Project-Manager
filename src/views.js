@@ -1,5 +1,5 @@
 /* The Today view and the Board settings page. Both render into #rows. Loaded after app.js. */
-/* global state, board, el, icon, impGlyph, formatDue, plural, today, IMPORTANCE, dueStatus, dueSummary,
+/* global isDone, toggleCardDone, state, board, el, icon, impGlyph, formatDue, plural, today, IMPORTANCE, dueStatus, dueSummary,
    todayItems, openCount, findCard, moveCard, commit, render, renderSidebar, toast, undoAction, openCard,
    openCardMenu, menuPoint, openPopover, closePopover, swatchRow, openLabels, confirmDialog, exportToFile,
    deleteBoard, parseImport, switchBoard, $, planItems, PLAN_MAX, nextStep, SIZES, isOverdue, dueQuickPicker,
@@ -20,7 +20,7 @@ function renderToday() {
   const t = today();
   const plan = planItems(state.boards, state.settings.plan, t);
   const planIds = plan.map((i) => i.card.id);
-  const openPlan = plan.filter((i) => !i.col.done);
+  const openPlan = plan.filter((i) => !isDone(i.col, i.card));
   const buckets = todayItems(state.boards, t);
   for (const k of Object.keys(buckets)) buckets[k] = buckets[k].filter((i) => !planIds.includes(i.card.id));
   const sections = [
@@ -76,7 +76,7 @@ function renderTodayItem({ board: b, col, card }, t, { inPlan }) {
     className: 'today-open',
     onclick: () => openCard(card.id, b.id),
   }, el('span', { className: 'card-title', textContent: card.title || 'Untitled card' }),
-  el('span', { className: 'where', textContent: nextStep(card) && !col.done ? `Next: ${nextStep(card)}` : `${b.name} · ${col.name}` }));
+  el('span', { className: 'where', textContent: nextStep(card) && !isDone(col, card) ? `Next: ${nextStep(card)}` : `${b.name} · ${col.name}` }));
   open.dataset.card = card.id;
   open.dataset.key = 'today-' + card.id;
 
@@ -85,7 +85,7 @@ function renderTodayItem({ board: b, col, card }, t, { inPlan }) {
     meta.append(el('span', { className: `meta imp imp-${card.importance}` }, impGlyph(card.importance), IMPORTANCE[card.importance]));
   }
   if (card.size) meta.append(el('span', { className: 'meta' }, icon('clock'), SIZES[card.size]));
-  if (card.due && !col.done) {
+  if (card.due && !isDone(col, card)) {
     const status = dueStatus(card.due, t);
     meta.append(el('span', { className: `meta due-chip ${status}` }, icon('cal'),
       status === 'overdue' ? `Was due ${formatDue(card.due)}` : formatDue(card.due)));
@@ -98,7 +98,7 @@ function renderTodayItem({ board: b, col, card }, t, { inPlan }) {
   };
   const doneCol = b.columns.find((c) => c.done);
   const actions = el('span', { className: 'today-actions' });
-  if (col.done) {
+  if (isDone(col, card)) {
     actions.append(el('span', { className: 'meta complete' }, icon('check'), 'Done'));
   } else {
     if (inPlan) actions.append(btn('Focus', 'play', () => openFocus(b.id, card.id, { reason: 'From your Today’s 3' })));
@@ -114,6 +114,8 @@ function renderTodayItem({ board: b, col, card }, t, { inPlan }) {
         render();
         toast(`Moved “${card.title}” to ${doneCol.name}`, { action: undoAction });
       }, `Move to “${doneCol.name}” on ${b.name}`));
+    } else {
+      actions.append(btn('Done', 'check', () => toggleCardDone(col, card), 'Tick this card off'));
     }
   }
   if (inPlan) {
@@ -123,7 +125,7 @@ function renderTodayItem({ board: b, col, card }, t, { inPlan }) {
     }, icon('x')));
   }
 
-  const li = el('li', { className: 'today-item' + (col.done ? ' is-done' : '') }, open, meta, actions);
+  const li = el('li', { className: 'today-item' + (isDone(col, card) ? ' is-done' : '') }, open, meta, actions);
   li.oncontextmenu = (e) => { e.preventDefault(); openCardMenu(menuPoint(e, open), card.id, b.id); };
   return li;
 }

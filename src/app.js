@@ -1,6 +1,6 @@
 /* global PALETTE, IMPORTANCE, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard, rowsOf,
    moveColumn, compactRows, toggleLabelOnCards, moveItem, dueStatus, emptyFilter, filterCount, matchesFilter,
-   createHistory, dueSummary, sortCards, openCount, wipState, cardFromTemplate, templateFromCard, copyCard,
+   createHistory, dueSummary, sortCards, openCount, SORTS, applySorts, isDone, wipState, cardFromTemplate, templateFromCard, copyCard,
    openCardMenu, openBoardMenu, renderToday, renderSettings, dueQuickPicker, SIZES, nextStep, stampDone, doneToday,
   bindFocus, offerResume, startWhatNow, renderCardExtras, planCardIds, openPark, bindUpdates,
   stampChanges, scheduleSync, bindSync */
@@ -83,6 +83,7 @@ function persist() {
 
 // Call after every change to board data. Typing bursts (coalesce) become one undo step.
 function commit({ coalesce = false } = {}) {
+  applySorts(state.boards);
   if (stampDone(state.boards, today())) celebrate = true;
   let now = snapshot();
   if (now === lastSnapshot) return;
@@ -312,6 +313,8 @@ function setTheme(mode) {
 
 function renderFilterState() {
   const n = filterCount(filter);
+  document.body.classList.toggle('overview', Boolean(state.settings.overview));
+  $('overview-btn').setAttribute('aria-pressed', String(Boolean(state.settings.overview)));
   $('filter-count').hidden = !n;
   $('filter-count').textContent = n;
   $('filter-btn').classList.toggle('active', n > 0);
@@ -354,7 +357,9 @@ function renderColumn(col) {
 
   const list = el('ul', { className: 'cards' }, ...visible.map((c) => renderCard(c, col)));
   if (!visible.length && composerFor !== col.id) {
-    list.append(el('li', { className: 'list-empty', textContent: filtered && total ? 'No matching cards' : 'No cards yet' }));
+    list.append(el('li', { className: 'list-empty-row' }, filtered && total
+      ? el('span', { className: 'list-empty', textContent: 'No matching cards' })
+      : el('button', { type: 'button', className: 'list-empty', onclick: () => openComposer(col.id) }, icon('plus'), 'No cards yet. Add one')));
   }
   setupCardDropZone(list, col, visible);
 
@@ -410,7 +415,8 @@ function renderColumn(col) {
   };
   if (wip === 'over') section.classList.add('over-limit');
 
-  section.append(header, list, composerFor === col.id ? renderComposer(col) : el('button', {
+  const emptyAdd = !visible.length && !(filtered && total); // the empty-list button already adds a card
+  section.append(header, list, composerFor === col.id ? renderComposer(col) : emptyAdd ? '' : el('button', {
     type: 'button',
     className: 'btn-quiet add-card',
     onclick: () => openComposer(col.id),
@@ -496,7 +502,8 @@ function renderLabelChips(card) {
 }
 
 function renderCard(card, col) {
-  const li = el('li', { className: 'card' + (selected.has(card.id) ? ' selected' : ''), draggable: true });
+  const tickDone = !board().columns.some((c) => c.done); // no done list: the corner tick finishes the card
+  const li = el('li', { className: 'card' + (selected.has(card.id) ? ' selected' : '') + (card.done && !col.done ? ' is-done' : ''), draggable: true });
   li.dataset.id = card.id;
 
   const open = el('button', { type: 'button', className: 'card-open', textContent: card.title || 'Untitled card' });
@@ -533,9 +540,16 @@ function renderCard(card, col) {
   li.append(...[
     renderLabelChips(card),
     el('div', { className: 'card-title' }, open),
-    !col.done && nextStep(card) && el('div', { className: 'next-step', title: 'Next step' }, icon('next'), nextStep(card)),
-    meta.childElementCount ? meta : null,
-    el('button', {
+    !isDone(col, card) && nextStep(card) && el('div', { className: 'next-step', title: 'Next step' }, icon('next'), nextStep(card)),
+    meta.childElementCount && !card.done ? meta : null,
+    tickDone ? el('button', {
+      type: 'button',
+      className: 'card-select card-tick',
+      ariaLabel: card.done ? `Mark ${card.title} as not done` : `Mark ${card.title} as done`,
+      ariaPressed: String(card.done),
+      title: card.done ? 'Done. Tap to undo' : 'Mark done',
+      onclick: () => toggleCardDone(col, card),
+    }, icon('select')) : el('button', {
       type: 'button',
       className: 'card-select',
       ariaLabel: `Select ${card.title}`,
@@ -551,6 +565,22 @@ function renderCard(card, col) {
   };
   li.ondragend = () => li.classList.remove('dragging');
   return li;
+}
+
+// Overview: lists wrap to fit the screen and cards shrink to their titles, so a full board reads at a glance.
+function toggleOverview() {
+  state.settings.overview = !state.settings.overview;
+  persist();
+  render();
+}
+
+function toggleCardDone(col, card) {
+  card.done = !card.done;
+  // Finished cards drop to the bottom of their list, out of the way.
+  if (card.done) col.cards.push(...col.cards.splice(col.cards.indexOf(card), 1));
+  commit();
+  render();
+  if (card.done) toast(`Done: “${card.title}”`, { action: undoAction });
 }
 
 function toggleSelect(id) {
@@ -615,13 +645,19 @@ function openListMenu(anchor, col) {
   const move = (row, index) => { closePopover(); moveColumn(b, col.id, row, index); commit(); render(); };
 
   const item = (text, onclick, cls = '') => el('button', { type: 'button', className: 'menu-item ' + cls, textContent: text, onclick });
-  const sortBy = (key, label) => item(label, () => {
-    closePopover();
-    sortCards(col, key);
-    commit();
-    render();
-    toast(`Sorted “${col.name}” by ${label.toLowerCase()}`, { action: undoAction });
-  });
+  // Picking a sort keeps the list sorted from then on; picking it again goes back to arranging by hand.
+  const sortBy = (key, label) => {
+    const on = col.sortBy === key;
+    const b = item(label, () => {
+      closePopover();
+      col.sortBy = on ? '' : key;
+      commit();
+      render();
+      toast(on ? `“${col.name}” is back to your own order` : `“${col.name}” stays sorted by ${label.toLowerCase()}`, { action: undoAction });
+    }, on ? 'on' : '');
+    b.setAttribute('aria-pressed', String(on));
+    return b;
+  };
 
   const limit = el('input', {
     type: 'number', min: 0, max: 999, value: col.wipLimit || '', placeholder: 'None',
@@ -639,8 +675,8 @@ function openListMenu(anchor, col) {
     el('div', { className: 'menu-heading', textContent: 'List color' }),
     swatchRow(col.color, true, (c) => { col.color = c; closePopover(); commit(); render(); }),
     el('div', { className: 'menu-sep' }),
-    el('div', { className: 'menu-heading', textContent: 'Sort cards by' }),
-    el('div', { className: 'menu-row' }, sortBy('importance', 'Importance'), sortBy('due', 'Due date'), sortBy('title', 'Title')),
+    el('div', { className: 'menu-heading', textContent: col.sortBy ? 'Always sorted by (tap again to stop)' : 'Keep cards sorted by' }),
+    el('div', { className: 'menu-row' }, ...Object.entries(SORTS).map(([k, label]) => sortBy(k, label))),
     el('div', { className: 'menu-sep' }),
     el('label', { className: 'menu-field', htmlFor: 'wip-input' }, 'Card limit', limit),
     item(col.done ? 'Unmark as done list' : 'Mark as done list', () => {
@@ -701,16 +737,26 @@ function setupCardDropZone(list, col, visible) {
     if (!id) return;
     e.preventDefault();
     list.classList.remove('drag-over');
-    let index = realIndex(col, visible, dropIndex([...list.querySelectorAll(':scope > .card')], e, 'y'));
-    // Dragging a selected card moves the whole selection, in selection order.
-    const ids = selected.has(id) ? [...selected] : [id];
-    for (const cardId of ids) {
-      moveCard(board(), cardId, col.id, index);
-      index = findCard(board(), cardId).index + 1;
-    }
-    commit();
-    render();
+    dropCards(col, visible, id, [...list.querySelectorAll(':scope > .card')], e);
   };
+}
+
+// Drop a dragged card (with the rest of the selection, if it is selected) at the point's place in a list.
+function dropCards(col, visible, id, cardEls, point) {
+  let index = realIndex(col, visible, dropIndex(cardEls, point, 'y'));
+  const ids = selected.has(id) ? [...selected] : [id];
+  for (const cardId of ids) {
+    moveCard(board(), cardId, col.id, index);
+    index = findCard(board(), cardId).index + 1;
+  }
+  commit();
+  render();
+}
+
+function dropColumn(zone, row, id, point) {
+  moveColumn(board(), id, row, dropIndex([...zone.querySelectorAll(':scope > .column')], point, 'x'));
+  commit();
+  render();
 }
 
 function setupColumnDropZone(zone, row) {
@@ -725,9 +771,7 @@ function setupColumnDropZone(zone, row) {
     if (!id) return;
     e.preventDefault();
     document.body.classList.remove('dragging-column');
-    moveColumn(board(), id, row, dropIndex([...zone.querySelectorAll(':scope > .column')], e, 'x'));
-    commit();
-    render();
+    dropColumn(zone, row, id, e);
   };
 }
 
@@ -1239,6 +1283,7 @@ function bindBoards() {
   $('back-btn').onclick = () => { closePopover(); view = 'board'; render(); };
 
   $('archive-btn').onclick = () => { renderArchiveList(); $('archive-dialog').showModal(); };
+  $('overview-btn').onclick = toggleOverview;
   $('filter-btn').onclick = openFilter;
   $('show-help').onclick = () => $('help-dialog').showModal();
 
@@ -1285,47 +1330,108 @@ function bindPan() {
 
 let lastPointer = 'mouse'; // 'touch' on the iPad: the card dialog then opens without popping up the keyboard
 
-// Touch screens have no right-click: holding a finger still for half a second opens the same menu.
-// On iPad, holding a card also lifts it for dragging, so a card that is lifted and let go in place opens the menu too.
-function bindLongPress() {
-  let timer = null;
-  let start = null;
-  let lifted = null; // a card picked up by a touch drag: { moved }
+// Touch has no right-click and no hover. Hold a card, list header or board for half a second to open its
+// menu; keep the finger down and move to drag the card instead. Lists move by their grip straight away.
+// The browser's own drag is off for touch, because on iPad it lifts the card on every hold.
+function bindTouch() {
+  let press = null; // the finger that is down: { x, y, target, dragEl, grip, held, timer }
+  let drag = null; // what it is dragging: { kind, id, el, ghost, dx, dy }
   let swallowClick = false;
-  const cancel = () => { clearTimeout(timer); timer = null; };
-  const far = (e) => Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10;
-  const openMenu = () => {
-    const t = start.target.closest?.('.card, .today-item, .column-header, #board-list button');
-    if (!t || start.target.closest('input, textarea')) return;
-    swallowClick = true; // lifting the finger must not also open the card
-    t.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: start.x, clientY: start.y }));
-  };
+  const far = (e) => Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10;
+  const clearOver = () => document.querySelectorAll('.drag-over').forEach((x) => x.classList.remove('drag-over'));
+  const under = (e, sel) => document.elementFromPoint(e.clientX, e.clientY)?.closest(sel);
+
   document.addEventListener('pointerdown', (e) => {
     lastPointer = e.pointerType;
-    swallowClick = false; // a drag ends with no click, so never carry this over to the next tap
-    if (e.pointerType !== 'touch') return;
-    start = { x: e.clientX, y: e.clientY, target: e.target };
-    cancel();
-    timer = setTimeout(() => { timer = null; openMenu(); }, 500);
+    swallowClick = false; // a drag can end with no click, so never carry this over to the next tap
+    if (e.pointerType !== 'touch' || drag) return;
+    release();
+    const t = e.target;
+    press = { x: e.clientX, y: e.clientY, target: t, dragEl: t.closest('[draggable="true"]'), grip: t.closest('.grip'), held: false };
+    if (press.dragEl) press.dragEl.draggable = false;
+    if (press.grip || t.closest('input, textarea')) return;
+    press.timer = setTimeout(() => {
+      const m = t.closest('.card, .today-item, .column-header, #board-list button');
+      if (!m) return;
+      press.held = true;
+      swallowClick = true; // lifting the finger must not also open the card
+      m.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: press.x, clientY: press.y }));
+    }, 450);
   }, { capture: true, passive: true });
-  document.addEventListener('pointermove', (e) => { if (timer && far(e)) cancel(); }, { passive: true });
-  for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, cancel, { passive: true });
-  document.addEventListener('dragstart', () => {
-    cancel();
-    lifted = lastPointer === 'touch' && start ? { moved: false } : null;
-  }, true);
-  for (const type of ['dragover', 'drop']) {
-    document.addEventListener(type, (e) => { if (lifted && (e.clientX || e.clientY) && far(e)) lifted.moved = true; }, true);
-  }
-  document.addEventListener('dragend', () => {
-    if (lifted && !lifted.moved) openMenu();
-    lifted = null;
-  }, true);
+
+  document.addEventListener('pointermove', (e) => {
+    if (!press || e.pointerType !== 'touch') return;
+    if (drag) return moveDrag(e);
+    if (!far(e)) return;
+    clearTimeout(press.timer);
+    const card = press.target.closest('.card');
+    if (press.grip) startDrag('column', press.grip.closest('.column'), e);
+    else if (press.held && card) { closePopover(); startDrag('card', card, e); }
+  }, { passive: true });
+
+  // While holding or dragging, a moving finger must not scroll the board.
+  document.addEventListener('touchmove', (e) => { if (drag || press?.held || press?.grip) e.preventDefault(); }, { passive: false });
+  document.addEventListener('pointerup', (e) => finish(e, false), true);
+  document.addEventListener('pointercancel', (e) => finish(e, true), true);
   document.addEventListener('click', (e) => {
     if (!swallowClick) return;
     swallowClick = false;
     if (!e.target.closest('.popover')) { e.preventDefault(); e.stopPropagation(); }
   }, true);
+
+  function release() {
+    if (!press) return;
+    clearTimeout(press.timer);
+    if (press.dragEl) press.dragEl.draggable = true;
+    press = null;
+  }
+
+  function startDrag(kind, el, e) {
+    const r = el.getBoundingClientRect();
+    const ghost = el.cloneNode(true);
+    ghost.classList.add('touch-ghost');
+    ghost.style.width = r.width + 'px';
+    document.body.append(ghost);
+    el.classList.add('dragging');
+    if (kind === 'column') document.body.classList.add('dragging-column');
+    drag = { kind, id: el.dataset.id, el, ghost, dx: press.x - r.left, dy: press.y - r.top };
+    moveDrag(e);
+  }
+
+  function moveDrag(e) {
+    drag.ghost.style.transform = `translate(${e.clientX - drag.dx}px, ${e.clientY - drag.dy}px)`;
+    clearOver();
+    const target = drag.kind === 'card' ? under(e, '.column')?.querySelector('.cards') : under(e, '.row, .new-row');
+    target?.classList.add('drag-over');
+    // Near an edge of the board, scroll it so far-off lists can be reached.
+    const r = $('rows').getBoundingClientRect();
+    const edge = (p, lo, hi) => (p < lo + 50 ? -14 : p > hi - 50 ? 14 : 0);
+    $('rows').scrollBy(edge(e.clientX, r.left, r.right), edge(e.clientY, r.top, r.bottom));
+  }
+
+  function finish(e, cancelled) {
+    if (e.pointerType !== 'touch') return;
+    if (drag) {
+      const d = drag;
+      drag = null;
+      d.ghost.remove();
+      d.el.classList.remove('dragging');
+      document.body.classList.remove('dragging-column');
+      clearOver();
+      swallowClick = true;
+      if (!cancelled) {
+        if (d.kind === 'card') {
+          const colEl = under(e, '.column');
+          const col = colEl && board().columns.find((c) => c.id === colEl.dataset.id);
+          if (col) dropCards(col, visibleCards(col), d.id, [...colEl.querySelectorAll('.cards > .card')], e);
+        } else {
+          const zone = under(e, '.row, .new-row');
+          if (zone) dropColumn(zone, [...$('rows').children].indexOf(zone), d.id, e);
+        }
+      }
+    }
+    release();
+  }
 }
 
 /* ---------- Global keyboard ---------- */
@@ -1348,6 +1454,7 @@ function bindKeys() {
 
     if (e.key === '/') { e.preventDefault(); if (view !== 'board') { view = 'board'; render(); } $('search').focus(); }
     else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); startWhatNow(); }
+    else if ((e.key === 'o' || e.key === 'O') && view === 'board') { e.preventDefault(); toggleOverview(); }
     else if (e.key === '?') { e.preventDefault(); $('help-dialog').showModal(); }
     else if ((e.key === 'n' || e.key === 'N') && view === 'board') {
       e.preventDefault();
@@ -1408,7 +1515,7 @@ async function init() {
   bindLabels();
   bindKeys();
   bindPan();
-  bindLongPress();
+  bindTouch();
   bindFocus();
   $('collapse-btn').onclick = toggleSidebar;
   render();

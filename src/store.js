@@ -30,12 +30,12 @@ function newBoard(name) {
 
 // wipLimit: 0 = no limit. done: cards here count as finished (not overdue, not in Today).
 function newColumn(name, row = 0) {
-  return { id: uid(), name, color: '', row, wipLimit: 0, done: false, cards: [] };
+  return { id: uid(), name, color: '', row, wipLimit: 0, done: false, sortBy: '', cards: [] };
 }
 
 function newCard(title) {
   return { id: uid(), title, desc: '', labels: [], importance: 0, due: '', checklist: [], archived: false,
-    size: '', timeSpent: 0, doneAt: '' };
+    size: '', timeSpent: 0, doneAt: '', done: false };
 }
 
 // Upgrade data saved by older versions. Safe to run on already-current data.
@@ -74,7 +74,9 @@ function migrate(state) {
       col.wipLimit ??= 0;
       if (applyDoingLimit && !col.wipLimit && /^doing$/i.test(col.name.trim())) col.wipLimit = 3;
       col.done ??= /^done$/i.test(col.name.trim());
+      col.sortBy ??= '';
       for (const card of col.cards) {
+        card.done ??= false;
         card.importance ??= 0;
         card.archived ??= false;
         card.size ??= '';
@@ -215,7 +217,7 @@ function* openCards(boards) {
   for (const board of boards) {
     for (const col of board.columns) {
       if (col.done) continue;
-      for (const card of col.cards) if (!card.archived) yield { board, col, card };
+      for (const card of col.cards) if (!card.archived && !card.done) yield { board, col, card };
     }
   }
 }
@@ -249,7 +251,10 @@ function todayItems(boards, today) {
   return out;
 }
 
-// Reorder a list's cards once. 'importance' (high first, then due), 'due' (soonest first, no date last), 'title'.
+const SORTS = { importance: 'Importance', due: 'Due date', title: 'Title' };
+
+// Reorder a list's cards. 'importance' (high first, then due), 'due' (soonest first, no date last), 'title'.
+// Ticked-off cards always sink to the bottom.
 function sortCards(col, key) {
   const dueCmp = (a, b) => (a.due ? (b.due ? a.due.localeCompare(b.due) : -1) : (b.due ? 1 : 0));
   const cmp = {
@@ -257,8 +262,25 @@ function sortCards(col, key) {
     due: (a, b) => dueCmp(a, b) || b.importance - a.importance,
     title: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' }),
   }[key];
-  col.cards.sort(cmp);
+  col.cards.sort((a, b) => a.done - b.done || cmp(a, b));
 }
+
+// Lists with a sort chosen stay sorted after every change. Returns true when any card moved.
+function applySorts(boards) {
+  let moved = false;
+  for (const b of boards) {
+    for (const col of b.columns) {
+      if (!col.sortBy) continue;
+      const before = col.cards.map((c) => c.id).join();
+      sortCards(col, col.sortBy);
+      if (col.cards.map((c) => c.id).join() !== before) moved = true;
+    }
+  }
+  return moved;
+}
+
+// A card is finished when it sits in a done list, or when its own tick is on (boards with no done list).
+const isDone = (col, card) => col.done || Boolean(card?.done);
 
 const openCount = (col) => col.cards.filter((c) => !c.archived).length;
 
@@ -357,16 +379,16 @@ function stampDone(boards, today) {
   for (const board of boards) {
     for (const col of board.columns) {
       for (const card of col.cards) {
-        if (col.done && !card.doneAt) { card.doneAt = today; finished++; }
-        else if (!col.done && card.doneAt) card.doneAt = '';
+        if (isDone(col, card) && !card.doneAt) { card.doneAt = today; finished++; }
+        else if (!isDone(col, card) && card.doneAt) card.doneAt = '';
       }
     }
   }
   return finished;
 }
 
-const doneToday = (boards, today) => boards.reduce((n, b) => n + b.columns.filter((c) => c.done)
-  .reduce((m, c) => m + c.cards.filter((k) => !k.archived && k.doneAt === today).length, 0), 0);
+const doneToday = (boards, today) => boards.reduce((n, b) => n + b.columns
+  .reduce((m, c) => m + c.cards.filter((k) => !k.archived && isDone(c, k) && k.doneAt === today).length, 0), 0);
 
 // Today's plan, resolved to cards that still exist. Stale plans (another day) resolve to nothing.
 function planItems(boards, plan, today) {
@@ -513,10 +535,12 @@ function sanitizeBoard(raw) {
       row: int(c.row, 0, 1000),
       wipLimit: int(c.wipLimit, 0, 999),
       done,
+      sortBy: SORTS[c.sortBy] ? c.sortBy : '',
       cards: arr(c.cards).filter((k) => k && typeof k.title === 'string').map((k) => ({
         id: uid(), title: str(k.title, 500), desc: str(k.desc), labels: cardLabels(k.labels),
         importance: int(k.importance, 0, 4), due: isoDate(k.due), checklist: checklist(k.checklist), archived: k.archived === true,
-        size: size(k.size), timeSpent: int(k.timeSpent, 0, 1e8), doneAt: isoDate(k.doneAt) || (done ? 'before' : ''),
+        size: size(k.size), timeSpent: int(k.timeSpent, 0, 1e8), doneAt: isoDate(k.doneAt) || (done || k.done === true ? 'before' : ''),
+        done: k.done === true,
       })),
       };
     }),
@@ -550,6 +574,7 @@ if (typeof module !== 'undefined') {
     PALETTE, IMPORTANCE, SIZES, PLAN_MAX, nextStep, pickNext, stampDone, doneToday, planItems, togglePlan, newBoard, newColumn, newCard, newLabel, migrate, findCard, moveCard,
     rowsOf, moveColumn, compactRows, toggleLabelOnCards, moveItem, isOverdue, addDays, dueStatus,
     emptyFilter, filterCount, matchesFilter, createHistory, dueSummary, todayItems, sortCards, openCount,
+    SORTS, applySorts, isDone,
     wipState, copyCard, templateFromCard, cardFromTemplate, cloneBoard, exportBoards, parseImport,
   };
 }

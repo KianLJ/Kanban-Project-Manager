@@ -856,3 +856,43 @@ body[data-view="settings"] .back-btn { display: inline-flex; }
   .toolbar .btn-quiet .count-pill { font-size: 11px; margin-left: 4px; }
   .board-header { gap: 8px; }
 }
+
+/* ---------- Ticked-off cards (boards with no done list) ---------- */
+
+.card.is-done { padding-top: 6px; padding-bottom: 6px; background: transparent; box-shadow: 0 0 0 1px var(--border); }
+.card.is-done .card-open { color: var(--text-2); text-decoration: line-through; font-size: 13px; }
+.card.is-done .card-tick { opacity: 1; color: var(--accent); }
+.card.is-done .card-tick circle { fill: var(--accent); stroke: var(--accent); }
+.card.is-done .card-tick .tick { opacity: 1; stroke: var(--on-accent); }
+
+/* Empty list: the placeholder is the add button. */
+.list-empty-row { list-style: none; }
+button.list-empty { width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+button.list-empty:hover { border-color: var(--accent); color: var(--text); }
+.menu-item.on { color: var(--accent); font-weight: 650; }
+
+/* Touch drag: the lifted copy follows the finger; the grip takes the touch so the board does not scroll. */
+.touch-ghost { position: fixed; left: 0; top: 0; z-index: 50; pointer-events: none; opacity: .92; box-shadow: var(--shadow-pop); rotate: 1.5deg; }
+.grip { touch-action: none; }
+
+/* ---------- Overview: the whole board at a glance ---------- */
+
+/* Every list, from every row, flows into one grid that fits the window; each list scrolls on its own past a
+   third of the screen, and cards shrink to their titles with a few urgent signals kept. */
+.overview .rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); align-items: start; gap: 12px; }
+.overview .row { display: contents; }
+.overview .column { width: auto; }
+.overview .add-column, .overview .add-column-form, .overview .new-row { display: none; }
+.overview .cards { max-height: 34vh; overflow-y: auto; gap: 4px; }
+.overview .card { padding: 6px 9px; font-size: 13px; }
+.overview .card-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.overview .card-labels { margin-bottom: 4px; gap: 3px; }
+.overview .label-chip { font-size: 0; width: 22px; height: 5px; padding: 0; line-height: 0; }
+.overview .next-step, .overview .card-meta .meta:not(.due-chip.overdue, .due-chip.today, .imp-3, .imp-4) { display: none; }
+.overview .card-meta { margin-top: 3px; }
+.overview .card.is-done { padding-top: 3px; padding-bottom: 3px; }
+#overview-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+
+@media (pointer: coarse) {
+  .grip { width: 32px; height: 36px; }
+}

@@ -1,5 +1,5 @@
 /* Focus mode, "What now?", the parking lot and "pick up where you left off". Loaded after views.js. */
-/* global state, board, el, icon, $, today, findCard, nextStep, pickNext, planItems, togglePlan, SIZES,
+/* global isDone, toggleCardDone, state, board, el, icon, $, today, findCard, nextStep, pickNext, planItems, togglePlan, SIZES,
    commit, persist, render, toast, plural, moveCard, newColumn, newCard, formatDue, isOverdue, IMPORTANCE,
    cardBoardId, openCardId */
 
@@ -205,8 +205,8 @@ function drawFocus() {
       el('input', { type: 'checkbox', checked: item.done, onchange: (e) => { item.done = e.target.checked; commit(); drawFocus(); render(); } }),
       el('span', { textContent: item.text })))));
 
-  document.querySelector('.focus-step').hidden = col.done;
-  $('focus-checklist').hidden = col.done;
+  document.querySelector('.focus-step').hidden = isDone(col, card);
+  $('focus-checklist').hidden = isDone(col, card);
   $('focus-timer').hidden = p === 'end';
   $('focus-end').hidden = p !== 'end';
   drawClock();
@@ -224,8 +224,8 @@ function drawFocus() {
   start.replaceChildren(icon(p === 'work' ? 'pause' : 'play'),
     { ready: 'Start', work: 'Pause', paused: 'Resume', break: 'Skip break', end: '' }[p] || '');
   $('focus-skip').hidden = p === 'work' || p === 'break';
-  $('focus-done').hidden = !doneCol || col.done;
-  if (doneCol) $('focus-done').textContent = `Move to ${doneCol.name}`;
+  $('focus-done').hidden = isDone(col, card);
+  $('focus-done').textContent = doneCol ? `Move to ${doneCol.name}` : 'Mark done';
   $('focus-dialog').classList.toggle('running', p === 'work');
 }
 
@@ -261,7 +261,7 @@ function offerResume() {
   if (!last) return;
   const b = state.boards.find((x) => x.id === last.boardId);
   const found = b && findCard(b, last.cardId);
-  if (!found || found.card.archived || found.col.done) return;
+  if (!found || found.card.archived || isDone(found.col, found.card)) return;
   toast(`Pick up where you left off: “${found.card.title}”`, {
     action: { label: 'Resume', run: () => openFocus(b.id, found.card.id, { reason: 'Where you left off' }) },
     duration: 20000,
@@ -314,9 +314,11 @@ function bindFocus() {
     const doneCol = found.board.columns.find((c) => c.done);
     if (focus.phase === 'work') logWork();
     stopTimer();
-    moveCard(found.board, found.card.id, doneCol.id, doneCol.cards.length);
-    commit();
-    render();
+    if (doneCol) {
+      moveCard(found.board, found.card.id, doneCol.id, doneCol.cards.length);
+      commit();
+      render();
+    } else if (!found.card.done) toggleCardDone(found.col, found.card);
     chime();
     focus.phase = 'end';
     $('focus-end-msg').textContent = `“${found.card.title}” is done. Nice work.`;

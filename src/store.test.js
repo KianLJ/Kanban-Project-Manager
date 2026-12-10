@@ -385,3 +385,32 @@ test('sync: newer Today plan wins; old tombstones are pruned', () => {
   assert.strictEqual(mergeSync(a, b).plan.ids.length, 1);
   assert.deepStrictEqual(Object.keys(pruneTombs({ ...a.tombs }, 120 * 86400000)), ['y']);
 });
+
+test('a sorted list stays sorted and ticked cards sink', () => {
+  const s = require('./store.js');
+  const col = s.newColumn('To Do');
+  const [a, b, c] = ['B task', 'A task', 'C task'].map((t) => s.newCard(t));
+  col.cards.push(a, b, c);
+  col.sortBy = 'title';
+  const boards = [{ columns: [col] }];
+  assert.equal(s.applySorts(boards), true);
+  assert.deepEqual(col.cards.map((x) => x.title), ['A task', 'B task', 'C task']);
+  col.cards.unshift(s.newCard('0 new'));
+  b.done = true;
+  s.applySorts(boards);
+  assert.deepEqual(col.cards.map((x) => x.title), ['0 new', 'B task', 'C task', 'A task']);
+  assert.equal(s.applySorts(boards), false);
+});
+
+test('a ticked card counts as done without a done list', () => {
+  const s = require('./store.js');
+  const b = s.newBoard('B');
+  b.columns = b.columns.filter((c) => !c.done);
+  const card = s.newCard('x');
+  b.columns[0].cards.push(card);
+  assert.equal(s.isDone(b.columns[0], card), false);
+  card.done = true;
+  assert.equal(s.stampDone([b], '2026-12-10'), 1);
+  assert.equal(s.doneToday([b], '2026-12-10'), 1);
+  assert.equal(s.pickNext([b], '2026-12-10'), null);
+});
